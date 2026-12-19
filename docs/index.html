@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Falter · MCP regression testing</title>
+<meta name="description" content="Compare MCP server replies with observed results. Explore a file-writer regression and its evidence.">
+<style>
+body{max-width:64rem;margin:auto;padding:3vw 6vw 5rem;font:1.1rem/1.6 system-ui;color:#192738;background:#fafbfd}
+header,nav{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:1rem}
+header{border-bottom:1px solid #cbd6df;padding-bottom:1rem}
+strong{font-size:1.5rem}a{color:#174e97;text-underline-offset:.2em}
+h1{font-size:clamp(2.2rem,5.5vw,4.25rem);line-height:1.08;letter-spacing:-.045em;max-width:19ch;margin:1.1em 0 .4em}
+p{max-width:59ch} .action{display:inline-block;background:#174e97;color:white;padding:.7em 1em;border-radius:.35em;text-decoration:none;margin:.6rem 1rem .6rem 0}
+img{width:100%;border:1px solid #cbd6df;margin-top:2rem;border-radius:.5rem}code{font-size:.95em}
+</style>
+<header><strong>Falter</strong><nav><a href="https://github.com/marsh15/falter-mcp">GitHub</a><a href="https://github.com/marsh15/falter-mcp/blob/main/docs/usage.md">CLI guide</a></nav></header>
+<main>
+<h1>The tool reported success. What did it write?</h1>
+<p>Falter checks MCP server replies against what actually changed. In this demo, the file writer promised <code>hello Falter</code>. The file contained <code>corrupted</code>. See how the recorded evidence explains the failing check.</p>
+<a class="action" href="sample-report.html">Explore the sample report →</a>
+<a href="https://github.com/marsh15/falter-mcp#quickstart">Run the demo locally</a>
+<a href="sample-report.html"><img src="media/report.png" alt="Open the file-writer report showing one failed check and the expected and observed contents."></a>
+<p><a href="https://github.com/marsh15/falter-mcp/blob/main/docs/case-study.md">Read the engineering case study</a> · <a href="https://github.com/marsh15/falter-mcp/releases/tag/v0.1.0">Download v0.1.0</a></p>
+</main>
+</html>

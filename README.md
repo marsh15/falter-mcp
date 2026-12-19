@@ -14,7 +14,7 @@ The recorded historical benchmark detected **CVE-2025-68144** in
 across 26 defects and reported zero findings in six clean control runs.
 
 [Historical benchmark](docs/benchmarks/historical.md) · [SDK benchmark](BENCHMARKS.md) ·
-[Sample report (download and open)](docs/sample-report.html) · [Portfolio case study](docs/case-study.md)
+[Live sample report](https://marsh15.github.io/falter-mcp/sample-report.html) · [Download HTML](docs/sample-report.html) · [Portfolio case study](docs/case-study.md)
 
 ![Falter inspection report for a fixture that returned success but did not write the expected file contents](docs/media/report.png)
 
