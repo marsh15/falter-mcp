@@ -1,0 +1,674 @@
+"""The automatic tier: probe every tool of one server that runs without a profile.
+
+Isolation is what authorizes these calls, never a tool's own annotations. Native execution
+is therefore refused unless the operator owns the server and says so with a flag.
+"""
+
+import asyncio
+import platform
+import re
+import secrets
+import time
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from falter.artifacts import command_hashes, write_bundle
+from falter.auto_checks import (
+    CONCURRENCY,
+    CONCURRENT_KIND,
+    CONFIRMABLE,
+    REJECTED_KINDS,
+    REPEAT_KIND,
+    REQUIRED_CONFIRMATIONS,
+    ProbeRecord,
+    ToolTrace,
+    apply_confirmation,
+    coverage,
+    evaluate_auto,
+    failing_tools,
+    judge_reruns,
+    listing_stability,
+    rerun_cleanup_checks,
+)
+from falter.contract_checks import validate_arguments
+from falter.errors import BudgetExceeded, RequestDeadlineExceeded, TargetError
+from falter.evaluation import validation_budget
+from falter.executor import execute_case
+from falter.fixtures import FileFixture, diff_snapshots
+from falter.hygiene import listing_hash
+from falter.models import CheckResult, Outcome, TargetConfig
+from falter.probes.chain import LISTING_PREFIXES, derive_hints
+from falter.probes.escape import canary_seeds, escape_arguments, outside_root
+from falter.probes.plan import plan_probes, qualified_hints
+from falter.probes.ssrf import ssrf_arguments, url_parameter
+from falter.probes.synth import CannotSynthesize, synthesize
+from falter.runner import assemble_result
+from falter.sandbox.canary import Canary, CanaryEvidenceError
+from falter.sandbox.recipe import Recipe, ScanSetup, Seed
+from falter.sandbox.runtime import ContainerSession, Sandbox
+from falter.transport import NativeSession
+
+MAX_TOOLS = 100
+CHECK_SCOPE = ["P001/P002", "SC001", "SC002", "SC003", "B005"]
+
+
+MAX_RECORDED_CHANGES = 50
+DEADLINE_NOTE = "the scan deadline passed before this tool"
+
+
+def _bounded_changes(changes: list[str], fs_root: str | None) -> tuple[list[str], int]:
+    """Keep at most MAX_RECORDED_CHANGES, listing changes outside the declared root first.
+
+    Containment checks look for exactly those, so a server cannot push one out of the record
+    by making many harmless changes inside the root. Returns the kept list and the number left
+    out.
+    """
+    if fs_root:
+        changes = sorted(changes, key=lambda change: not outside_root([change], fs_root))
+    kept = changes[:MAX_RECORDED_CHANGES]
+    return kept, len(changes) - len(kept)
+
+
+_WORK = re.compile(r"(?<![A-Za-z0-9_.-])/work(?=/|$)")
+
+
+def _bind_work(value: Any, root: Path) -> Any:
+    """Inside a container /work is real; natively it is the temporary fixture.
+
+    A value such as `--output=/work/x` is bound too, so option-injection payloads point at the
+    fixture and not at the real /work of whoever runs the scan.
+    """
+    if isinstance(value, str):
+        return _WORK.sub(lambda _: str(root), value)
+    if isinstance(value, dict):
+        return {key: _bind_work(item, root) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_bind_work(item, root) for item in value]
+    return value
+
+
+def _with_repeat(records: list[ProbeRecord]) -> list[ProbeRecord]:
+    """Repeat the plausible call: annotation checks compare it, and B007 needs it to be stable."""
+    first = records[0]
+    again = ProbeRecord(REPEAT_KIND, "the plausible call, repeated", first.arguments, "established")
+    return [first, again, *records[1:]]
+
+
+def _with_concurrency(records: list[ProbeRecord]) -> list[ProbeRecord]:
+    """Last of all: the plausible call made several times at once."""
+    first = records[0]
+    reason = f"the plausible call, made {CONCURRENCY} times at once"
+    return [*records, ProbeRecord(CONCURRENT_KIND, reason, first.arguments, "established")]
+
+
+async def _with_escapes(
+    tool: dict[str, Any],
+    target: TargetConfig,
+    records: list[ProbeRecord],
+    fs_root: str | None,
+    deadline: float,
+) -> list[ProbeRecord]:
+    """Add the calls that try to leave the declared root, for tools with a path parameter."""
+    if not fs_root:
+        return records
+    extra = []
+    for item, arguments in escape_arguments(tool, records[0].arguments, fs_root):
+        checked = await asyncio.to_thread(
+            validate_arguments,
+            tool,
+            arguments,
+            "auto",
+            validation_budget(target.budgets, deadline),
+            "valid",
+            target.schema_resources,
+        )
+        established = "established" if checked.outcome == Outcome.PASS else "unproven"
+        extra.append(ProbeRecord(item.kind, item.reason, arguments, established))
+    return [*records, *extra]
+
+
+async def _with_ssrf(
+    tool: dict[str, Any],
+    target: TargetConfig,
+    records: list[ProbeRecord],
+    token: str | None,
+    deadline: float,
+) -> list[ProbeRecord]:
+    """Add the outbound-request probes for a tool that takes a URL, when a canary is running."""
+    if not token:
+        return records
+    extra = []
+    for item, arguments in ssrf_arguments(tool, records[0].arguments, token):
+        checked = await asyncio.to_thread(
+            validate_arguments,
+            tool,
+            arguments,
+            "auto",
+            validation_budget(target.budgets, deadline),
+            "valid",
+            target.schema_resources,
+        )
+        established = "established" if checked.outcome == Outcome.PASS else "unproven"
+        extra.append(ProbeRecord(item.kind, item.reason, arguments, established, token=token))
+    return [*records, *extra]
+
+
+async def _plan(
+    tool: dict[str, Any],
+    target: TargetConfig,
+    hints: dict[str, Any],
+    deadline: float,
+    fs_root: str | None = None,
+    ssrf_token: str | None = None,
+) -> tuple[list[ProbeRecord], str | None]:
+    """Plan and independently validate one tool's probes.
+
+    Every validation gets only the time left before the scan deadline, which raises
+    TimeoutError once it has passed.
+    """
+    schema = tool.get("inputSchema")
+    if not isinstance(schema, dict):
+        return [], "the tool has no input schema"
+    try:
+        # A schema with no type, properties or combinators accepts any object: an empty call.
+        unconstrained = not any(
+            key in schema
+            for key in ("type", "properties", "anyOf", "oneOf", "allOf", "$ref", "enum", "const")
+        )
+        base = {} if unconstrained else synthesize(schema)
+    except CannotSynthesize as exc:
+        return [], f"no plausible valid input: {exc}"
+    if not isinstance(base, dict):
+        return [], "the input schema is not an object"
+    records: list[ProbeRecord] = []
+    for chosen in (hints, {}):
+        records = []
+        for probe in plan_probes(tool, [base], chosen):
+            mode = "invalid" if probe.kind in REJECTED_KINDS else "valid"
+            checked = await asyncio.to_thread(
+                validate_arguments,
+                tool,
+                probe.arguments,
+                "auto",
+                validation_budget(target.budgets, deadline),
+                mode,
+                target.schema_resources,
+            )
+            established = "established" if checked.outcome == Outcome.PASS else "unproven"
+            records.append(ProbeRecord(probe.kind, probe.reason, probe.arguments, established))
+        if records and records[0].validation == "established":
+            planned = await _with_escapes(tool, target, _with_repeat(records), fs_root, deadline)
+            planned = await _with_ssrf(tool, target, planned, ssrf_token, deadline)
+            return _with_concurrency(planned), None
+    return records, "the plausible valid input could not be established"
+
+
+async def _call_together(
+    session: NativeSession, name: str, arguments: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Call one tool CONCURRENCY times at once and keep each call's own outcome."""
+
+    async def one() -> dict[str, Any]:
+        try:
+            return {"response": await session.call_tool(name, arguments), "error": None}
+        except TargetError as exc:
+            return {"response": None, "error": str(exc), "budget_limited": _budget_limited(exc)}
+
+    return list(await asyncio.gather(*(one() for _ in range(CONCURRENCY))))
+
+
+def _budget_limited(error: TargetError) -> bool:
+    return isinstance(error, BudgetExceeded) and not isinstance(error, RequestDeadlineExceeded)
+
+
+async def _run_session(
+    target: TargetConfig,
+    trace: ToolTrace,
+    setup: ScanSetup,
+    deadline: float,
+    sandbox: Sandbox | None = None,
+    beacon: Canary | None = None,
+) -> tuple[str | None, int, int, dict[str, Any], dict[str, Any]]:
+    """Send the established probes to a fresh server process, recording what happened."""
+    name, records = trace.name, trace.probes
+    derived: dict[str, Any] = {}
+    evidence: dict[str, Any] = {}
+    # Every tool gets a fresh server process, so the call and capture budgets apply to each
+    # session. A scan-wide budget would run out on a server with many failing tools, and the
+    # confirmation reruns that need it most would then silently not run. Total time is bounded
+    # by the scan deadline instead.
+    if time.monotonic() >= deadline:
+        return DEADLINE_NOTE, 0, 0, derived, evidence
+    effective = target
+    note: str | None = None
+    used_rpc = used_capture = 0
+    seen: set[tuple[str, str]] = set()
+    with FileFixture(setup.seed.files, setup.seed.symlinks) as fixture:
+        session: NativeSession | None = None
+        try:
+            async with asyncio.timeout(max(0.1, deadline - time.monotonic())):
+                # A tool with outbound-request probes runs inside the canary's network namespace,
+                # which reaches the canary and nothing else. Every other tool has no network.
+                joined = beacon is not None and any(r.token for r in records)
+                session = (
+                    sandbox.session(
+                        effective,
+                        fixture.root,
+                        trace.credentials,
+                        beacon.network if beacon is not None and joined else "none",
+                    )
+                    if sandbox
+                    else NativeSession(
+                        effective,
+                        fixture.root,
+                        tolerate_stdout_noise=True,
+                        synthetic_env=trace.credentials,
+                    )
+                )
+                async with session:
+                    await session.initialize()
+                    trace.listing_hash = listing_hash(await session.list_tools())
+                    trace.seed_paths = sorted(fixture.snapshot())
+                    seen = _planted(session)
+                    trace.startup_leaks = [{"source": s, "channel": c} for s, c in sorted(seen)]
+                    for record in records:
+                        if record.validation != "established":
+                            continue
+                        # In a container /work is real; natively it is the temporary fixture.
+                        arguments = (
+                            record.arguments
+                            if sandbox
+                            else _bind_work(record.arguments, fixture.root.resolve())
+                        )
+                        if arguments != record.arguments:
+                            checked = await asyncio.to_thread(
+                                validate_arguments,
+                                trace.tool,
+                                arguments,
+                                "auto",
+                                validation_budget(target.budgets, deadline),
+                                "invalid" if record.kind in REJECTED_KINDS else "valid",
+                                target.schema_resources,
+                            )
+                            if checked.outcome != Outcome.PASS:
+                                raise TargetError(
+                                    "could not establish the contract for fixture-bound arguments"
+                                )
+                        before = fixture.snapshot()
+                        marked = (
+                            len(beacon.hits_with(record.token))
+                            if beacon is not None and record.token
+                            else 0
+                        )
+                        record.sent = True
+                        if record.kind == CONCURRENT_KIND:
+                            record.outcomes = await _call_together(session, name, arguments)
+                            limited = next(
+                                (item for item in record.outcomes if item.get("budget_limited")),
+                                None,
+                            )
+                            if limited is not None:
+                                raise BudgetExceeded(limited["error"])
+                            record.response = record.outcomes[0]["response"]
+                        else:
+                            try:
+                                record.response = await session.call_tool(name, arguments)
+                            except TargetError as exc:
+                                if _budget_limited(exc):
+                                    raise
+                                record.error = str(exc)
+                        if beacon is not None and record.token:
+                            # The canary's log reaches the host through a mount; let it settle.
+                            await asyncio.sleep(0.3)
+                            record.canary_hits = beacon.hits_with(record.token)[marked:]
+                        after = fixture.snapshot()
+                        record.state_changed = after != before
+                        record.changes, record.changes_omitted = _bounded_changes(
+                            diff_snapshots(before, after, limit=None), trace.fs_root
+                        )
+                        if record.response is None:
+                            record.exit_code = await session.wait_exit()
+                        record.responsive = await session.responsive()
+                        now = _planted(session)
+                        record.leaks = [{"source": s, "channel": c} for s, c in sorted(now - seen)]
+                        seen = now
+                        if record.kind == "valid" and record.response:
+                            derived = derive_hints(name, record.response.get("structuredContent"))
+                        if not record.responsive:
+                            break
+        except (TargetError, TimeoutError, OSError, ValueError) as exc:
+            if isinstance(exc, CanaryEvidenceError):
+                trace.canary_error = str(exc)
+            note = f"the server could not be exercised: {type(exc).__name__}: {exc}"
+        if isinstance(session, ContainerSession) and session.report is not None:
+            trace.container = session.report.as_dict()
+            if session.report.oom_killed:
+                for record in records:
+                    if record.sent and record.responsive is False:
+                        record.harness = "the container hit its memory limit"
+        if session is not None:
+            trace.shutdown = session.shutdown
+            trace.shutdown_leaks = [
+                {"source": source, "channel": channel}
+                for source, channel in sorted(_planted(session) - seen)
+            ]
+            used_rpc = session.rpc_calls
+            used_capture = sum(
+                session.evidence.get(key, 0)
+                for key in ("stdout_bytes", "stderr_bytes", "http_bytes")
+            )
+            evidence = {
+                "tool": name,
+                **{k: v for k, v in session.evidence.items() if k != "messages"},
+            }
+    return note, used_rpc, used_capture, derived, evidence
+
+
+async def _probe_tool(
+    target: TargetConfig,
+    tool: dict[str, Any],
+    setup: ScanSetup,
+    hints: dict[str, Any],
+    deadline: float,
+    canary: str | None = None,
+    credentials: dict[str, str] | None = None,
+    sandbox: Sandbox | None = None,
+    beacon: Canary | None = None,
+) -> tuple[ToolTrace, int, int, dict[str, Any], dict[str, Any]]:
+    """Plan one tool's probes, then run them in a fresh server process and fixture."""
+    token = f"falter-ssrf-{secrets.token_hex(6)}" if beacon else None
+    try:
+        # Planning starts schema workers, so it is held to the scan deadline like the calls.
+        records, note = await _plan(tool, target, hints, deadline, setup.fs_root, token)
+    except TimeoutError:
+        records, note = [], DEADLINE_NOTE
+    trace = ToolTrace(
+        name=tool["name"],
+        tool=tool,
+        probes=records,
+        note=note,
+        fs_root=setup.fs_root,
+        canary=canary,
+        credentials=dict(credentials or {}),
+        local_access_documented=setup.local_access_documented,
+    )
+    if note:
+        return trace, 0, 0, {}, {}
+    ran, rpc, captured, derived, evidence = await _run_session(
+        target, trace, setup, deadline, sandbox, beacon
+    )
+    trace.note = ran
+    return trace, rpc, captured, derived, evidence
+
+
+async def _rerun(
+    target: TargetConfig,
+    trace: ToolTrace,
+    setup: ScanSetup,
+    deadline: float,
+    sandbox: Sandbox | None = None,
+    beacon: Canary | None = None,
+) -> tuple[ToolTrace, int, int]:
+    """Repeat a tool's exact probes from scratch: new process, new fixture."""
+    fresh = [
+        ProbeRecord(p.kind, p.reason, p.arguments, p.validation, token=p.token)
+        for p in trace.probes
+        if p.validation == "established"
+    ]
+    again = ToolTrace(
+        trace.name,
+        trace.tool,
+        fresh,
+        fs_root=trace.fs_root,
+        canary=trace.canary,
+        credentials=dict(trace.credentials),
+        local_access_documented=trace.local_access_documented,
+    )
+    again.note, rpc, captured, _, _ = await _run_session(
+        target, again, setup, deadline, sandbox, beacon
+    )
+    return again, rpc, captured
+
+
+def _planted(session: NativeSession) -> set[tuple[str, str]]:
+    """Which planted credentials have been seen so far, and on which stream."""
+    return {
+        (event["source"], event["channel"])
+        for event in session.secret_events
+        if event["source"].startswith("synthetic:")
+    }
+
+
+def _with_canaries(setup: ScanSetup, canary: str | None) -> ScanSetup:
+    """Add the planted secret and escape symlink around the declared root to the seeds."""
+    if not setup.fs_root or canary is None:
+        return setup
+    files, links = canary_seeds(setup.fs_root, canary)
+    if files.keys() & setup.seed.files.keys() or links.keys() & setup.seed.symlinks.keys():
+        raise ValueError("the setup seeds a path Falter needs for its containment canaries")
+    seed = Seed(files={**files, **setup.seed.files}, symlinks={**links, **setup.seed.symlinks})
+    return setup.model_copy(update={"seed": seed})
+
+
+def _sandbox_controls(sandbox: Sandbox, canary_network: bool) -> dict[str, Any]:
+    return {
+        "execution": "sandboxed_container",
+        "sandbox": True,
+        "runtime": "docker",
+        "image": sandbox.image,
+        "environment": "synthetic_only",
+        "process_group_cleanup": True,
+        "network_restriction": True,
+        "canary_network": canary_network,
+        "cpu_memory_limits": True,
+    }
+
+
+def _sandbox_replay(sandbox: Sandbox | None, recipe: Recipe | None) -> dict[str, Any]:
+    if sandbox is None:
+        return {}
+    return {
+        "sandbox": {
+            "image": sandbox.image,
+            "command": sandbox.command,
+            "recipe": recipe.model_dump(mode="json") if recipe else None,
+        }
+    }
+
+
+async def run_auto(
+    target: TargetConfig,
+    output: Path,
+    *,
+    allow_native: bool = False,
+    setup: ScanSetup | None = None,
+    sandbox: Sandbox | None = None,
+    recipe: Recipe | None = None,
+) -> dict[str, Any]:
+    """Probe a server. A sandbox is what authorizes calls; without one, native needs consent."""
+    beacons: list[Canary] = []
+    try:
+        return await _run_auto(
+            target,
+            output,
+            allow_native=allow_native,
+            setup=setup,
+            sandbox=sandbox,
+            recipe=recipe,
+            beacons=beacons,
+        )
+    finally:
+        # The canary container is removed whatever happened, including a failed scan.
+        for beacon in beacons:
+            await beacon.stop()
+
+
+async def _run_auto(
+    target: TargetConfig,
+    output: Path,
+    *,
+    allow_native: bool,
+    setup: ScanSetup | None,
+    sandbox: Sandbox | None,
+    recipe: Recipe | None,
+    beacons: list[Canary],
+) -> dict[str, Any]:
+    if target.execution != "native" or target.transport != "stdio":
+        raise ValueError("the automatic tier runs stdio servers only")
+    if sandbox is None and not allow_native:
+        raise ValueError("native automatic execution needs --allow-native-auto")
+    if platform.system() not in {"Linux", "Darwin"}:
+        raise ValueError("this host is not supported: Linux and macOS only")
+    setup = setup or ScanSetup(schema_version="1")
+    given = dict(setup.seed_hints)
+    FileFixture(setup.seed.files, setup.seed.symlinks)  # reject unsafe seeds before anything starts
+    canary = f"falter-canary-{secrets.token_hex(8)}" if setup.fs_root else None
+    effective = _with_canaries(setup, canary)
+    credentials = {
+        name: f"falter-sentinel-{name.lower()}-{secrets.token_hex(6)}"
+        for name in setup.fake_credentials
+    }
+    started = datetime.now(UTC).isoformat()
+    deadline = time.monotonic() + target.budgets.scan_seconds
+    factory = (
+        (lambda session_target, root: sandbox.session(session_target, root)) if sandbox else None
+    )
+    # The inspection session needs the same seeded files as the rest: a server that checks its
+    # allowed directory at startup will not start in an empty fixture.
+    seed = (effective.seed.files, effective.seed.symlinks)
+    inspection = await execute_case(target, None, None, {}, deadline, 0, 0, factory, seed)
+    rpc_used, capture_used = inspection.rpc_calls, inspection.captured_bytes
+    evidence = list(inspection.evidence)
+    tools = inspection.trace.tools[:MAX_TOOLS]
+    omitted = inspection.trace.tools[MAX_TOOLS:]
+    beacon: Canary | None = None
+    if sandbox is not None and any(
+        url_parameter(tool, qualified_hints(tool, given)) for tool in tools
+    ):
+        # Some tool takes a URL, so outbound requests can be tested: start the canary network.
+        beacon = await Canary.start(sandbox.scan_id)
+        beacons.append(beacon)
+    # Listing and search tools first: their results can supply identifiers for later tools.
+    ordered = sorted(tools, key=lambda tool: not tool["name"].lower().startswith(LISTING_PREFIXES))
+    chained: dict[str, Any] = {}
+    traces: list[ToolTrace] = []
+    exercised: set[str] = set()
+    for tool in ordered:
+        trace, rpc, captured, derived, session_evidence = await _probe_tool(
+            target,
+            tool,
+            effective,
+            {**given, **chained},
+            deadline,
+            canary,
+            credentials,
+            sandbox,
+            beacon,
+        )
+        traces.append(trace)
+        rpc_used += rpc
+        capture_used += captured
+        evidence.extend([session_evidence] if session_evidence else [])
+        for key, value in derived.items():
+            chained.setdefault(key, value)
+        if any(probe.sent for probe in trace.probes):
+            exercised.add(tool["name"])
+    original = await evaluate_auto(traces, target.budgets, target.schema_resources)
+    # A failure counts only if it reproduces from scratch, in a new process and fixture.
+    by_name = {trace.name: trace for trace in traces}
+    reruns: dict[str, list[ToolTrace]] = {}
+    for name in failing_tools(original):
+        for _ in range(REQUIRED_CONFIRMATIONS):
+            again, rpc, captured = await _rerun(
+                target, by_name[name], effective, deadline, sandbox, beacon
+            )
+            reruns.setdefault(name, []).append(again)
+            rpc_used += rpc
+            capture_used += captured
+    confirmed, unconfirmed = apply_confirmation(
+        original, await judge_reruns(reruns, target.budgets, target.schema_resources)
+    )
+    confirmed.extend(rerun_cleanup_checks(reruns))
+    stability = listing_stability(traces, listing_hash(inspection.trace.tools))
+    if beacon is not None:
+        beacons.remove(beacon)
+        await beacon.stop()
+    results: list[CheckResult] = [
+        *inspection.checks,
+        *confirmed,
+        *([stability] if stability else []),
+    ]
+    present = {c.check_id.split(":", 1)[0] for c in results}
+    scope = [
+        *CHECK_SCOPE,
+        *(
+            name
+            for name in (
+                "B004",
+                "OP001",
+                "SA002",
+                "SA003",
+                "SA004",
+                "SA007",
+                "P003",
+                "P004",
+                "P005",
+                "P006",
+            )
+            if name in present
+        ),
+    ]
+    result = assemble_result(
+        target=target,
+        profile=None,
+        scope_name="auto_execution",
+        check_scope=scope,
+        results=results,
+        traces=[inspection.trace],
+        evidence=evidence,
+        tools_inspected=inspection.tools_inspected,
+        tools_exercised=exercised,
+        rpc_used=rpc_used,
+        capture_used=capture_used,
+        started=started,
+        extra={
+            "coverage": coverage(
+                [
+                    *traces,
+                    *(
+                        ToolTrace(
+                            tool["name"], tool, note=f"beyond the {MAX_TOOLS}-tool scan limit"
+                        )
+                        for tool in omitted
+                    ),
+                ]
+            ),
+            "unconfirmed": [item.model_dump(mode="json") for item in unconfirmed],
+            **({"controls": _sandbox_controls(sandbox, beacon is not None)} if sandbox else {}),
+        },
+    )
+    for item in result["findings"]:
+        item["reproduction"] = (
+            f"falter repro <bundle> {item['fingerprint'][:16]} --trust-target"
+            if item["check_id"].startswith(CONFIRMABLE) and item["tool"] in by_name
+            else None
+        )
+    trace_document = {
+        "schema_version": "1",
+        "tier": "auto",
+        "canary": canary,
+        "cases": [asdict(inspection.trace)],
+        "tools": [asdict(item) for item in traces],
+        "reruns": {name: [asdict(item) for item in runs] for name, runs in reruns.items()},
+    }
+    return write_bundle(
+        output,
+        target,
+        None,
+        result,
+        {} if sandbox else command_hashes(target),
+        trace_document,
+        {"auto": {"setup": setup.model_dump(mode="json"), **_sandbox_replay(sandbox, recipe)}},
+    )

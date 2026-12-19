@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ['3.12']
+        include:
+          # The quick suite also runs on 3.13; the slow reference job stays on 3.12.
+          - os: ubuntu-latest
+            python: '3.13'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install uv==0.12.19
+      - run: uv sync --locked --group dev
+      - run: uv run --locked pytest -m "not reference"
+      - run: uv run --locked ruff check .
+      - run: uv run --locked ruff format --check .
+      - run: uv run --locked mypy
+      - name: Build and smoke-test the installed wheel
+        shell: bash
+        run: |
+          uv build --out-dir "$RUNNER_TEMP/falter-dist"
+          uv export --locked --no-dev --no-emit-project --no-hashes \
+            --format requirements.txt --output-file "$RUNNER_TEMP/falter-runtime.txt" > /dev/null
+          wheels=("$RUNNER_TEMP"/falter-dist/*.whl)
+          test "${#wheels[@]}" = 1
+          cd "$RUNNER_TEMP"
+          uv run --no-project --isolated --python '${{ matrix.python }}' \
+            --with-requirements falter-runtime.txt --with "${wheels[0]}" -- bash -e -c '
+              falter --version
+              falter schemas --output falter-wheel-schemas
+              test -s falter-wheel-schemas/result-v1.schema.json
+              falter validate "$GITHUB_WORKSPACE/examples/profile.json" --kind profile
+            '
+      - name: Prepare reusable Action smoke target
+        shell: bash
+        run: |
+          uv run python - <<'PYTHON'
+          import json, os, subprocess, sys
+          from pathlib import Path
+          target = json.loads(subprocess.check_output([sys.executable, "examples/configure_demo.py", "fixed"]))
+          target["budgets"] = {"schema_seconds": 5}
+          Path(os.environ["RUNNER_TEMP"], "falter-action-target.json").write_text(json.dumps(target))
+          PYTHON
+      - name: Exercise reusable maintainer Action
+        id: falter-action
+        uses: ./.github/actions/falter
+        with:
+          target: ${{ runner.temp }}/falter-action-target.json
+          profile: examples/profile.json
+          exercise: 'true'
+          output: ${{ runner.temp }}/falter-action-run
+      - name: Check the Action's summaries exist
+        shell: bash
+        run: |
+          test "${{ steps.falter-action.outputs.exit-code }}" = 0
+          test -s "${{ steps.falter-action.outputs.scorecard }}"
+          test -s "${{ steps.falter-action.outputs.badge }}"
+          test -s "${{ steps.falter-action.outputs.sarif }}"
+
+  # End-to-end runs against the SDK reference server start it many times, so they run in
+  # parallel with the quick suite and get their own time limit.
+  reference:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install uv==0.12.19
+      - run: uv sync --locked --group dev
+      - run: uv run --locked pytest -m reference

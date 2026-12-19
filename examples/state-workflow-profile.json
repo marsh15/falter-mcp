@@ -1,0 +1,33 @@
+{
+  "schema_version": "1",
+  "id": "controlled-state-workflow",
+  "version": "1",
+  "target_identity": "falter-state-demo-v1",
+  "tool_allowlist": ["create_record", "read_record", "update_record", "delete_record"],
+  "seed_files": {"state.json": "{\"records\":[{\"id\":\"existing\",\"value\":\"seeded\"}]}"},
+  "scenarios": [
+    {
+      "id": "record-lifecycle",
+      "tool": "read_record",
+      "arguments": {"id": "existing"},
+      "follow_up_calls": [
+        {"id": "create", "tool": "create_record", "arguments": {"id": "new", "value": "first"}},
+        {"id": "read-created", "tool": "read_record", "arguments": {"id": "new"}},
+        {"id": "update", "tool": "update_record", "arguments": {"id": "new", "value": "second"}},
+        {"id": "read-updated", "tool": "read_record", "arguments": {"id": "new"}},
+        {"id": "delete", "tool": "delete_record", "arguments": {"id": "new"}},
+        {"id": "read-preserved", "tool": "read_record", "arguments": {"id": "existing"}}
+      ],
+      "expected_results": {
+        "initial": {"record": {"id": "existing", "value": "seeded"}},
+        "create": {"created": true},
+        "read-created": {"record": {"id": "new", "value": "first"}},
+        "update": {"updated": true},
+        "read-updated": {"record": {"id": "new", "value": "second"}},
+        "delete": {"deleted": true},
+        "read-preserved": {"record": {"id": "existing", "value": "seeded"}}
+      },
+      "expected_json_files": {"state.json": {"records": [{"id": "existing", "value": "seeded"}]}}
+    }
+  ]
+}

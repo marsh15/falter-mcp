@@ -1,0 +1,9 @@
+{
+  "schema_version": "1",
+  "id": "mcp-server-time",
+  "source": {"pip": "mcp-server-time", "version": "2026.11.4"},
+  "base_image": "python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30",
+  "command": ["mcp-server-time"],
+  "seed_hints": {"time": "12:00"},
+  "era": "auto"
+}

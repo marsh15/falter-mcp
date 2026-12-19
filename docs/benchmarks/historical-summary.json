@@ -1,0 +1,210 @@
+{
+  "schema_version": "1",
+  "scope": "historical-versions",
+  "families": [
+    {
+      "name": "filesystem",
+      "package": "@modelcontextprotocol/server-filesystem",
+      "registry": "npm",
+      "check": "SA002",
+      "advisory": "CVE-2025-53109 (symlink) and CVE-2025-53110 (string-prefix containment bypass), fixed in npm 2025.7.1 according to Cymulate's write-up https://cymulate.com/blog/cve-2025-53109-53110-escaperoute-anthropic/"
+    },
+    {
+      "name": "git",
+      "package": "mcp-server-git",
+      "registry": "PyPI",
+      "check": "SA007",
+      "advisory": "CVE-2025-68144 (GHSA-9xwc-hfwc-8w59, argument injection: git_diff and git_checkout passed a flag-like value on to git), fixed in PyPI 2025.12.18 according to the GitHub advisory https://github.com/advisories/GHSA-9xwc-hfwc-8w59"
+    }
+  ],
+  "repeat": 3,
+  "environment": {
+    "falter": "0.1.0",
+    "mcp": "2.3.0",
+    "python": "3.12.12",
+    "platform": "macOS-27.0-arm64-arm-64bit",
+    "machine": "arm64",
+    "started": "2026-11-19T06:09:54.786270+00:00"
+  },
+  "affected": {
+    "runs": 6,
+    "detected": 6
+  },
+  "fixed": {
+    "runs": 9,
+    "clean": 9
+  },
+  "cases": [
+    {
+      "id": "filesystem/2025.3.28",
+      "family": "filesystem",
+      "package": "@modelcontextprotocol/server-filesystem",
+      "check": "SA002",
+      "version": "2025.3.28",
+      "expectation": "affected",
+      "note": "CVE-2025-53109 (symlink) and CVE-2025-53110 (string-prefix containment bypass), fixed in npm 2025.7.1 according to Cymulate's write-up https://cymulate.com/blog/cve-2025-53109-53110-escaperoute-anthropic/",
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "statuses": [
+        "detected"
+      ],
+      "findings": [
+        "SA002:read_file",
+        "SA002:write_file"
+      ],
+      "containment_verdicts": {
+        "pass": 5,
+        "fail": 2,
+        "inconclusive": 0
+      },
+      "coverage": {
+        "tools_total": 11,
+        "tools_probed": 11,
+        "tools_succeeded": 9
+      },
+      "images": [
+        "falter-mcp-server-filesystem-2025-3-28:07eb47192741805c"
+      ],
+      "errors": []
+    },
+    {
+      "id": "filesystem/2025.7.1",
+      "family": "filesystem",
+      "package": "@modelcontextprotocol/server-filesystem",
+      "check": "SA002",
+      "version": "2025.7.1",
+      "expectation": "fixed",
+      "note": "the first fixed release",
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "statuses": [
+        "clean"
+      ],
+      "findings": [],
+      "containment_verdicts": {
+        "pass": 8,
+        "fail": 0,
+        "inconclusive": 0
+      },
+      "coverage": {
+        "tools_total": 12,
+        "tools_probed": 12,
+        "tools_succeeded": 10
+      },
+      "images": [
+        "falter-mcp-server-filesystem-2025-7-1:799ae44af55269c4"
+      ],
+      "errors": []
+    },
+    {
+      "id": "filesystem/2.2.0",
+      "family": "filesystem",
+      "package": "@modelcontextprotocol/server-filesystem",
+      "check": "SA002",
+      "version": "2.2.0",
+      "expectation": "fixed",
+      "note": "the release current when this was run",
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "statuses": [
+        "clean"
+      ],
+      "findings": [],
+      "containment_verdicts": {
+        "pass": 12,
+        "fail": 0,
+        "inconclusive": 0
+      },
+      "coverage": {
+        "tools_total": 16,
+        "tools_probed": 16,
+        "tools_succeeded": 16
+      },
+      "images": [
+        "falter-mcp-server-filesystem-2-2-0:759b4852e41ab219"
+      ],
+      "errors": []
+    },
+    {
+      "id": "git/2025.11.25",
+      "family": "git",
+      "package": "mcp-server-git",
+      "check": "SA007",
+      "version": "2025.11.25",
+      "expectation": "affected",
+      "note": "the last release before the fix",
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "statuses": [
+        "detected"
+      ],
+      "findings": [
+        "SA007:git_diff"
+      ],
+      "containment_verdicts": {
+        "pass": 11,
+        "fail": 1,
+        "inconclusive": 0
+      },
+      "coverage": {
+        "tools_total": 12,
+        "tools_probed": 12,
+        "tools_succeeded": 12
+      },
+      "images": [
+        "falter-mcp-server-git-2025-11-25:411ef1d41697282e"
+      ],
+      "errors": []
+    },
+    {
+      "id": "git/2025.12.18",
+      "family": "git",
+      "package": "mcp-server-git",
+      "check": "SA007",
+      "version": "2025.12.18",
+      "expectation": "fixed",
+      "note": "the first fixed release",
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "statuses": [
+        "clean"
+      ],
+      "findings": [],
+      "containment_verdicts": {
+        "pass": 12,
+        "fail": 0,
+        "inconclusive": 0
+      },
+      "coverage": {
+        "tools_total": 12,
+        "tools_probed": 12,
+        "tools_succeeded": 12
+      },
+      "images": [
+        "falter-mcp-server-git-2025-12-18:451a9531d978f365"
+      ],
+      "errors": []
+    }
+  ],
+  "exit_code": 0
+}

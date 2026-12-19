@@ -1,0 +1,27 @@
+{
+  "schema_version": "1",
+  "id": "controlled-pagination",
+  "version": "1",
+  "target_identity": "falter-state-demo-v1",
+  "tool_allowlist": ["list_records"],
+  "seed_files": {"state.json": "{\"records\":[{\"id\":\"a\"},{\"id\":\"b\"},{\"id\":\"c\"},{\"id\":\"d\"}]}"},
+  "scenarios": [
+    {
+      "id": "complete-dataset",
+      "tool": "list_records",
+      "arguments": {"limit": 2},
+      "follow_up_calls": [
+        {"id": "second-page", "tool": "list_records", "arguments": {"limit": 2, "cursor": "2"}}
+      ],
+      "pagination": {
+        "cursor_argument": "cursor",
+        "items_field": "items",
+        "next_cursor_field": "next_cursor",
+        "expected_items": [{"id": "a"}, {"id": "b"}, {"id": "c"}, {"id": "d"}]
+      },
+      "expected_json_files": {
+        "state.json": {"records": [{"id": "a"}, {"id": "b"}, {"id": "c"}, {"id": "d"}]}
+      }
+    }
+  ]
+}

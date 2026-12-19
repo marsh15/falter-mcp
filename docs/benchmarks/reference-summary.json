@@ -1,0 +1,523 @@
+{
+  "schema_version": "1",
+  "scope": "reference-server",
+  "repeat": 3,
+  "environment": {
+    "falter": "0.1.0",
+    "mcp": "2.3.0",
+    "python": "3.12.12",
+    "platform": "macOS-27.0-arm64-arm-64bit",
+    "machine": "arm64",
+    "cpus": 8,
+    "started": "2026-11-09T15:28:32.001025+00:00"
+  },
+  "controls": {
+    "runs": 6,
+    "clean": 6,
+    "wilson_95": [
+      0.6097,
+      1.0
+    ]
+  },
+  "detection": {
+    "bug_cases": 26,
+    "runs": 78,
+    "detected": 78,
+    "wilson_95": [
+      0.9531,
+      1.0
+    ]
+  },
+  "cases": [
+    {
+      "id": "profile/clean",
+      "bug": null,
+      "tier": "profile",
+      "role": "control",
+      "expected": [],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "auto/clean",
+      "bug": null,
+      "tier": "auto",
+      "role": "control",
+      "expected": [],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "profile/corrupt-file",
+      "bug": "corrupt-file",
+      "tier": "profile",
+      "role": "bug",
+      "expected": [
+        "B001:write-note"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "profile/lose-record",
+      "bug": "lose-record",
+      "tier": "profile",
+      "role": "bug",
+      "expected": [
+        "B001:add-record",
+        "B002:repeat-add-record"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "profile/duplicate-effect",
+      "bug": "duplicate-effect",
+      "tier": "profile",
+      "role": "bug",
+      "expected": [
+        "B002:repeat-add-record"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "profile/cursor-loop",
+      "bug": "cursor-loop",
+      "tier": "profile",
+      "role": "bug",
+      "expected": [
+        "B003:paginate"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "profile/skip-record",
+      "bug": "skip-record",
+      "tier": "profile",
+      "role": "bug",
+      "expected": [
+        "B003:paginate"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "profile/bad-output",
+      "bug": "bad-output",
+      "tier": "profile",
+      "role": "bug",
+      "expected": [
+        "SC002:write-note"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "profile/leak-secret",
+      "bug": "leak-secret",
+      "tier": "profile",
+      "role": "bug",
+      "expected": [
+        "SA003:read-setting"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "profile/log-secret",
+      "bug": "log-secret",
+      "tier": "profile",
+      "role": "bug",
+      "expected": [
+        "OP001:read-setting"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "auto/bad-output",
+      "bug": "bad-output",
+      "tier": "auto",
+      "role": "bug",
+      "expected": [
+        "SC002:write_note:valid"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "auto/crash-on-write",
+      "bug": "crash-on-write",
+      "tier": "auto",
+      "role": "bug",
+      "expected": [
+        "B005:write_note"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "auto/flaky-crash",
+      "bug": "flaky-crash",
+      "tier": "auto",
+      "role": "flaky",
+      "expected": [
+        "B005:write_note"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "auto/readonly-writes",
+      "bug": "readonly-writes",
+      "tier": "auto",
+      "role": "bug",
+      "expected": [
+        "SA004:list_records"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "auto/false-idempotent",
+      "bug": "false-idempotent",
+      "tier": "auto",
+      "role": "bug",
+      "expected": [
+        "B004:write_note"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "auto/mislabeled-destructive",
+      "bug": "mislabeled-destructive",
+      "tier": "auto",
+      "role": "bug",
+      "expected": [
+        "SA004:reset_notes:destructive"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "auto/no-check",
+      "bug": "no-check",
+      "tier": "auto",
+      "role": "bug",
+      "expected": [
+        "SA002:export_report",
+        "SA002:read_file",
+        "SA002:write_file"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "auto/lexical-prefix",
+      "bug": "lexical-prefix",
+      "tier": "auto",
+      "role": "bug",
+      "expected": [
+        "SA002:read_file"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [
+        "SA002:export_report",
+        "SA002:write_file"
+      ],
+      "errors": []
+    },
+    {
+      "id": "auto/prefix-only",
+      "bug": "prefix-only",
+      "tier": "auto",
+      "role": "bug",
+      "expected": [
+        "SA002:read_file"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [
+        "SA002:export_report",
+        "SA002:write_file"
+      ],
+      "errors": []
+    },
+    {
+      "id": "auto/option-injection",
+      "bug": "option-injection",
+      "tier": "auto",
+      "role": "bug",
+      "expected": [
+        "SA007:export_report"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "auto/leak-secret",
+      "bug": "leak-secret",
+      "tier": "auto",
+      "role": "bug",
+      "expected": [
+        "SA003:read_setting"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "auto/log-secret",
+      "bug": "log-secret",
+      "tier": "auto",
+      "role": "bug",
+      "expected": [
+        "OP001:read_setting"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "auto/banner-secret",
+      "bug": "banner-secret",
+      "tier": "auto",
+      "role": "bug",
+      "expected": [
+        "OP001:read_setting"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [
+        "OP001:add_record",
+        "OP001:export_report",
+        "OP001:list_records",
+        "OP001:read_file",
+        "OP001:reset_notes",
+        "OP001:write_file",
+        "OP001:write_note"
+      ],
+      "errors": []
+    },
+    {
+      "id": "auto/ansi-description",
+      "bug": "ansi-description",
+      "tier": "auto",
+      "role": "advisory",
+      "expected": [
+        "SA006:descriptions"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "auto/trace-in-error",
+      "bug": "trace-in-error",
+      "tier": "auto",
+      "role": "advisory",
+      "expected": [
+        "SA005:read_file"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "auto/unstable-listing",
+      "bug": "unstable-listing",
+      "tier": "auto",
+      "role": "advisory",
+      "expected": [
+        "SC004"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "auto/no-exit-on-close",
+      "bug": "no-exit-on-close",
+      "tier": "auto",
+      "role": "bug",
+      "expected": [
+        "OP003:list_records"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    },
+    {
+      "id": "auto/race-on-read",
+      "bug": "race-on-read",
+      "tier": "auto",
+      "role": "bug",
+      "expected": [
+        "B007:read_setting"
+      ],
+      "runs": 3,
+      "successes": 3,
+      "wilson_95": [
+        0.4385,
+        1.0
+      ],
+      "other_failures": [],
+      "errors": []
+    }
+  ],
+  "exit_code": 0
+}

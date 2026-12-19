@@ -1,0 +1,16 @@
+{
+  "schema_version": "1",
+  "id": "file-writer",
+  "version": "2",
+  "target_identity": "falter-demo-v2",
+  "tool_allowlist": ["write_file"],
+  "seed_files": {},
+  "scenarios": [
+    {
+      "id": "write-content",
+      "tool": "write_file",
+      "arguments": {"path": "note.txt", "content": "hello Falter\n"},
+      "expected_files": {"note.txt": "hello Falter\n"}
+    }
+  ]
+}

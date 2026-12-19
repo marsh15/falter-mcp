@@ -1,0 +1,33 @@
+{
+  "schema_version": "1",
+  "id": "controlled-state",
+  "version": "1",
+  "target_identity": "falter-state-demo-v1",
+  "tool_allowlist": [
+    "create_record"
+  ],
+  "seed_files": {
+    "state.json": "{\"records\":[{\"id\":\"existing\"}]}"
+  },
+  "scenarios": [
+    {
+      "id": "preserve-records",
+      "tool": "create_record",
+      "arguments": {
+        "id": "new"
+      },
+      "expected_json_files": {
+        "state.json": {
+          "records": [
+            {
+              "id": "existing"
+            },
+            {
+              "id": "new"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "schema_version": "1",
+  "id": "mcp-server-everything-2-2-1",
+  "source": {
+    "npm": "@modelcontextprotocol/server-everything",
+    "version": "2.2.1"
+  },
+  "base_image": "node:22-slim@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d",
+  "command": [
+    "mcp-server-everything",
+    "stdio"
+  ],
+  "state_paths": [
+    "/work"
+  ],
+  "era": "auto"
+}

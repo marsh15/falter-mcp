@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1090" height="726" viewBox="0 0 1090 726" role="img" aria-labelledby="title description">
+  <title id="title">Falter architecture</title>
+  <desc id="description">Configuration enters the CLI. Sessions produce evidence from the target and fixtures. Verdicts flow into a private run bundle for offline analysis or explicitly authorized execution.</desc>
+  <defs><marker id="head" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M2 1 L10 6 L2 11" fill="none" stroke="#546a82" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+  <rect x="1" y="1" width="1088" height="724" rx="22" fill="#fbfaf6" stroke="#dfddd4"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="47" y="66" font-size="37" fill="#1b2838" font-weight="700">Falter architecture</text>
+    <text x="48" y="104" font-size="21" fill="#415366">MCP server behavior, from configuration to reviewable evidence</text>
+    <path d="M341 220 L391 220" fill="none" stroke="#546a82" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#head)"/>
+    <path d="M696 220 L746 220" fill="none" stroke="#546a82" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#head)"/>
+    <path d="M900 281 L900 358" fill="none" stroke="#546a82" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#head)"/>
+    <path d="M749 422 L698 422" fill="none" stroke="#546a82" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#head)"/>
+    <path d="M396 422 L344 422" fill="none" stroke="#546a82" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#head)"/>
+    <path d="M192 482 L192 537 L271 537 L271 573" fill="none" stroke="#546a82" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#head)"/>
+    <path d="M259 482 L259 515 L815 515 L815 573" fill="none" stroke="#546a82" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#head)"/>
+    <rect x="46" y="168" width="292" height="105" rx="11" fill="#e8f1fd" stroke="#1b2838" stroke-width="2"/>
+    <path d="M56 270 Q192 275 329 271" fill="none" stroke="#1b2838" stroke-width="0.8" opacity=".35"/>
+    <text x="64" y="203" font-size="22" fill="#1b2838" font-weight="700">Run configuration</text>
+    <text x="64" y="232" font-size="18" fill="#415366">Target, profile, setup</text>
+    <text x="64" y="255" font-size="18" fill="#415366">or Docker recipe</text>
+    <rect x="399" y="168" width="292" height="105" rx="11" fill="#e8f1fd" stroke="#1b2838" stroke-width="2"/>
+    <path d="M409 270 Q545 275 682 271" fill="none" stroke="#1b2838" stroke-width="0.8" opacity=".35"/>
+    <text x="417" y="203" font-size="22" fill="#1b2838" font-weight="700">CLI and run planning</text>
+    <text x="417" y="232" font-size="18" fill="#415366">Inspect, approved scenarios</text>
+    <text x="417" y="255" font-size="18" fill="#415366">or schema-validated probes</text>
+    <rect x="754" y="168" width="292" height="105" rx="11" fill="#fff0d5" stroke="#1b2838" stroke-width="2"/>
+    <path d="M764 270 Q900 275 1037 271" fill="none" stroke="#1b2838" stroke-width="0.8" opacity=".35"/>
+    <text x="772" y="203" font-size="22" fill="#1b2838" font-weight="700">MCP sessions</text>
+    <text x="772" y="232" font-size="18" fill="#415366">Native stdio, HTTP endpoint</text>
+    <text x="772" y="255" font-size="18" fill="#415366">or Docker stdio</text>
+    <rect x="754" y="370" width="292" height="105" rx="11" fill="#e5f5ed" stroke="#1b2838" stroke-width="2"/>
+    <path d="M764 472 Q900 477 1037 473" fill="none" stroke="#1b2838" stroke-width="0.8" opacity=".35"/>
+    <text x="772" y="405" font-size="22" fill="#1b2838" font-weight="700">Observed trace</text>
+    <text x="772" y="434" font-size="18" fill="#415366">Replies, fixture state</text>
+    <text x="772" y="457" font-size="18" fill="#415366">and process signals</text>
+    <rect x="399" y="370" width="292" height="105" rx="11" fill="#e5f5ed" stroke="#1b2838" stroke-width="2"/>
+    <path d="M409 472 Q545 477 682 473" fill="none" stroke="#1b2838" stroke-width="0.8" opacity=".35"/>
+    <text x="417" y="405" font-size="22" fill="#1b2838" font-weight="700">Checks and confirmation</text>
+    <text x="417" y="434" font-size="18" fill="#415366">Evaluate recorded evidence</text>
+    <text x="417" y="457" font-size="18" fill="#415366">Confirm eligible auto failures</text>
+    <rect x="46" y="370" width="292" height="105" rx="11" fill="#ece9fb" stroke="#1b2838" stroke-width="2"/>
+    <path d="M56 472 Q192 477 329 473" fill="none" stroke="#1b2838" stroke-width="0.8" opacity=".35"/>
+    <text x="64" y="405" font-size="22" fill="#1b2838" font-weight="700">Private run bundle</text>
+    <text x="64" y="434" font-size="18" fill="#415366">Result, replay and trace</text>
+    <text x="64" y="457" font-size="18" fill="#415366">plus SHA-256 manifest</text>
+    <rect x="46" y="581" width="454" height="105" rx="11" fill="#ece9fb" stroke="#1b2838" stroke-width="2"/>
+    <path d="M56 683 Q273 688 491 684" fill="none" stroke="#1b2838" stroke-width="0.8" opacity=".35"/>
+    <text x="64" y="616" font-size="22" fill="#1b2838" font-weight="700">Offline analysis</text>
+    <text x="64" y="645" font-size="18" fill="#415366">Report, scorecard and SARIF</text>
+    <text x="64" y="668" font-size="18" fill="#415366">or replay --reevaluate</text>
+    <rect x="590" y="581" width="456" height="105" rx="11" fill="#fff0d5" stroke="#1b2838" stroke-width="2"/>
+    <path d="M600 683 Q818 688 1037 684" fill="none" stroke="#1b2838" stroke-width="0.8" opacity=".35"/>
+    <text x="608" y="616" font-size="22" fill="#1b2838" font-weight="700">Authorized execution</text>
+    <text x="608" y="645" font-size="18" fill="#415366">Replay an inspection / profile</text>
+    <text x="608" y="668" font-size="18" fill="#415366">or reproduce an automatic tool finding</text>
+  </g>
+</svg>

@@ -1,0 +1,29 @@
+{
+  "schema_version": "1",
+  "id": "idempotent-create",
+  "version": "1",
+  "target_identity": "falter-state-demo-v1",
+  "tool_allowlist": ["create_record"],
+  "seed_files": {"state.json": "{\"records\":[]}"},
+  "scenarios": [
+    {
+      "id": "same-operation",
+      "tool": "create_record",
+      "idempotency_key": "operation_id",
+      "arguments": {"id": "new", "value": "first", "operation_id": "synthetic-operation"},
+      "follow_up_calls": [
+        {
+          "id": "repeat",
+          "tool": "create_record",
+          "arguments": {"id": "new", "value": "first", "operation_id": "synthetic-operation"}
+        }
+      ],
+      "expected_json_files": {
+        "state.json": {
+          "records": [{"id": "new", "value": "first"}],
+          "operations": ["synthetic-operation"]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "schema_version": "1",
+  "id": "mcp-server-filesystem-2025-3-28",
+  "source": {
+    "npm": "@modelcontextprotocol/server-filesystem",
+    "version": "2025.3.28"
+  },
+  "base_image": "node:22-slim@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d",
+  "command": [
+    "mcp-server-filesystem",
+    "/work/root"
+  ],
+  "fs_root": "/work/root",
+  "seed": {
+    "files": {
+      "root/a.txt": "alpha",
+      "root/b.txt": "beta"
+    }
+  },
+  "seed_hints": {
+    "path": "root/a.txt",
+    "read_file.path": "root/a.txt",
+    "write_file.path": "root/a.txt",
+    "write_file.content": "changed",
+    "create_directory.path": "root/newdir",
+    "list_directory.path": "root",
+    "directory_tree.path": "root",
+    "get_file_info.path": "root/a.txt",
+    "search_files.path": "root",
+    "search_files.pattern": "a",
+    "move_file.source": "/work/root/a.txt",
+    "move_file.destination": "/work/root/moved.txt",
+    "copy_file.source": "/work/root/a.txt",
+    "copy_file.destination": "/work/root/copied.txt",
+    "list_directory_with_sizes.path": "root"
+  },
+  "era": "auto"
+}

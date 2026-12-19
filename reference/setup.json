@@ -1,0 +1,13 @@
+{
+  "schema_version": "1",
+  "fs_root": "/work/root",
+  "fake_credentials": {"REFERENCE_SECRET": "${sentinel}"},
+  "seed": {
+    "files": {
+      "state.json": "{\"records\": [{\"id\": \"a\"}], \"operations\": []}",
+      "note.txt": "seeded note",
+      "root/a.txt": "alpha"
+    }
+  },
+  "seed_hints": {"path": "root/a.txt"}
+}

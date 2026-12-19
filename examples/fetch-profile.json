@@ -1,0 +1,38 @@
+{
+  "schema_version": "1",
+  "id": "controlled-fetch",
+  "version": "1",
+  "target_identity": "falter-fetch-demo-v1",
+  "tool_allowlist": [
+    "fetch_item"
+  ],
+  "http_fixture": {
+    "routes": [
+      {
+        "method": "GET",
+        "path": "/item",
+        "status": 200,
+        "body": "item",
+        "headers": {
+          "Content-Type": "text/plain"
+        }
+      }
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "request-item",
+      "tool": "fetch_item",
+      "arguments": {
+        "base_url": "${fixture_http}"
+      },
+      "expected_requests": [
+        {
+          "method": "GET",
+          "path": "/item",
+          "body": ""
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';
+ base-uri 'none'; form-action 'none'">
+<title>Nonconforming · falter-demo-v2 · Falter</title>
+<style>
+:root{
+ --paper:#fcfdfe;--field:#f2f5f9;--form:#1c4c8c;--form-2:#4e6b95;--rule:#d3dce8;
+ --ink:#10141a;--ink-2:#47505b;--ink-3:#5f6873;
+ --ncr:#b0261d;--ncr-wash:#fcebe8;--ok:#17663f;--ok-wash:#e5f2ea;
+ --warn:#8a5400;--warn-wash:#fbf0dc;--info:#1c4c8c;--info-wash:#e8eef8;
+ --muted:#5f6873;--muted-wash:#eef1f4;--focus:#1c4c8c;
+ --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+ --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+ --ease:cubic-bezier(.2,0,0,1);
+ color-scheme:light;interpolate-size:allow-keywords;
+}
+/* Print is always the light record on white paper; the dark palette is for screens only. */
+@media print{:root{--paper:#fff}}
+@media screen and (prefers-color-scheme:dark){:root{
+ --paper:#0c121c;--field:#111a27;--form:#93b6e8;--form-2:#86a1c7;--rule:#223046;
+ --ink:#e8edf4;--ink-2:#aab4c2;--ink-3:#8f9aa9;
+ --ncr:#ff8f85;--ncr-wash:#3a1715;--ok:#6fd39f;--ok-wash:#10291c;
+ --warn:#f1bb5c;--warn-wash:#2f230f;--info:#93b6e8;--info-wash:#16233a;
+ --muted:#9aa4b2;--muted-wash:#18212e;--focus:#93b6e8;color-scheme:dark;
+}}
+*{box-sizing:border-box}
+html{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;
+ scroll-padding-top:4.5rem;text-size-adjust:100%}
+@media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 var(--sans);
+ font-variant-numeric:tabular-nums}
+::selection{background:var(--form);color:var(--paper)}
+a{color:inherit;text-underline-offset:.2em;text-decoration-thickness:1px}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:2px}
+h1,h2,h3{margin:0;line-height:1.2;text-wrap:balance}
+p{margin:0;text-wrap:pretty}
+code,.mono{font-family:var(--mono);font-size:.875em}
+.sheet{max-width:74rem;margin:0 auto;padding:0 clamp(1rem,4vw,3rem) 4rem}
+.mark{width:1rem;height:1rem;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;
+ stroke-linecap:round;stroke-linejoin:round}
+.mark.dot{fill:currentColor}
+.ncr{--tone:var(--ncr);--wash:var(--ncr-wash)}.ok{--tone:var(--ok);--wash:var(--ok-wash)}
+.warn{--tone:var(--warn);--wash:var(--warn-wash)}.info{--tone:var(--info);--wash:var(--info-wash)}
+.muted{--tone:var(--muted);--wash:var(--muted-wash)}
+.label{font-size:.6875rem;line-height:1.3;font-weight:600;letter-spacing:.06em;
+ text-transform:uppercase;color:var(--form-2)}
+
+/* Running head: where the reader is and where each part of the record lives. */
+.runhead{position:sticky;top:0;z-index:2;background:var(--paper);
+ border-bottom:1px solid var(--rule);padding-top:env(safe-area-inset-top,0px)}
+.runhead .in{max-width:74rem;margin:0 auto;padding:.5rem clamp(1rem,4vw,3rem);display:flex;
+ align-items:center;gap:1.25rem;min-height:3rem}
+.brand{display:flex;align-items:center;gap:.5rem;font-weight:650;letter-spacing:-.01em;
+ color:var(--form);flex:none}
+.brand .mark{width:1.1rem;height:1.1rem}
+.brand span{color:var(--ink-3);font-weight:500}
+.runhead nav{display:flex;gap:.25rem;overflow-x:auto;margin-left:auto;scrollbar-width:none}
+.runhead nav a{display:inline-flex;align-items:center;gap:.4rem;padding:.35rem .6rem;
+ min-height:2.25rem;border-radius:3px;text-decoration:none;color:var(--ink-2);
+ font-size:.8125rem;white-space:nowrap;transition:background-color .15s var(--ease),
+ color .15s var(--ease)}
+.runhead nav a:hover{background:var(--field);color:var(--ink)}
+.runhead nav b{font-weight:600;color:var(--ink)}
+
+/* Title block. */
+.title{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1.5rem 2.5rem;
+ align-items:end;padding:2.25rem 0 1.25rem;border-bottom:2px solid var(--form)}
+.title h1{font-size:clamp(1.6rem,1.2rem + 1.4vw,2.25rem);font-weight:650;
+ letter-spacing:-.022em;overflow-wrap:anywhere}
+.title p{margin-top:.5rem;color:var(--ink-2);max-width:62ch}
+.stamp{color:var(--tone);border:2px solid currentColor;border-radius:3px;
+ padding:.7rem 1.1rem .75rem;min-width:13.5rem;display:grid;gap:.1rem;justify-items:center;
+ box-shadow:inset 0 0 0 3px var(--paper),inset 0 0 0 4px currentColor;text-align:center}
+.stamp strong{display:flex;align-items:center;gap:.45rem;font-size:1.05rem;
+ letter-spacing:.12em;text-transform:uppercase}
+.stamp strong .mark{width:1.15rem;height:1.15rem;stroke-width:2}
+.stamp span{font-size:.8125rem}
+
+/* Ruled field strip, drawn with a 1px gap over the rule colour. */
+.fields{display:flex;flex-wrap:wrap;gap:1px;background:var(--rule);
+ border:1px solid var(--rule);border-top:0;margin:0}
+.fields div{flex:1 1 auto;background:var(--paper);padding:.5rem .9rem .6rem;min-width:0}
+.fields .wide{flex-grow:2}
+.fields dt{margin-bottom:.15rem}
+.fields dd{margin:0;overflow-wrap:break-word;font-size:.875rem}
+
+/* Tally. */
+.tally{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem 1.5rem;padding:1rem 0 .9rem}
+.tally .item{display:inline-flex;align-items:center;gap:.4rem;color:var(--tone)}
+.tally .item b,.tally .total b{font-size:1.25rem;font-weight:650;color:var(--ink)}
+.tally .item span,.tally .total{color:var(--ink-2);font-size:.875rem}
+.strip{display:flex;gap:2px;height:6px;flex:1 0 100%}
+.strip i{background:var(--tone);border-radius:1px;min-width:3px}
+
+/* Sections. */
+section{margin-top:2.75rem}
+.head{display:flex;align-items:baseline;flex-wrap:wrap;gap:.35rem .75rem;padding-bottom:.6rem;
+ border-bottom:1px solid var(--form)}
+.head h2{font-size:1.25rem;font-weight:650;letter-spacing:-.015em}
+.head .note{color:var(--ink-3);font-size:.8125rem}
+.empty{padding:1rem 0;color:var(--ink-2)}
+
+/* Balloons: characteristic numbers, one left axis for every row. */
+.bal{display:inline-grid;place-items:center;width:1.75rem;height:1.75rem;border-radius:50%;
+ border:1.5px solid var(--form);color:var(--form);font-size:.8125rem;font-weight:650;
+ text-decoration:none;flex:none;justify-self:start;transition:background-color .15s var(--ease),
+ color .15s var(--ease)}
+.bal.wide{width:auto;min-width:1.75rem;padding:0 .4rem;border-radius:999px}
+a.bal:hover{background:var(--form);color:var(--paper)}
+.bal.hit{border-color:var(--ncr);color:var(--ncr)}
+a.bal.hit:hover{background:var(--ncr);color:var(--paper)}
+
+/* Nonconformance reports. */
+.ncr-report{display:grid;grid-template-columns:2.75rem minmax(0,1fr);padding:1.25rem 0;
+ border-bottom:1px solid var(--rule)}
+.ncr-report .body{display:grid;gap:.9rem;min-width:0}
+.ncr-report h3{font-family:var(--mono);font-size:.9375rem;font-weight:650;
+ overflow-wrap:anywhere}
+.ncr-report .what{color:var(--ink-2);margin-top:.2rem}
+.facts{display:flex;flex-wrap:wrap;gap:.35rem 1.5rem;margin:0}
+.facts div{display:flex;gap:.45rem;align-items:baseline;min-width:0}
+.facts dd{margin:0;overflow-wrap:anywhere;font-size:.875rem}
+.sev{display:inline-flex;align-items:center;gap:.45rem;color:var(--ink);font-weight:600}
+.bars{display:inline-flex;align-items:flex-end;gap:2px;height:.75rem}
+.bars i{width:3px;background:var(--rule);border-radius:1px}
+.bars i:nth-child(1){height:40%}.bars i:nth-child(2){height:60%}
+.bars i:nth-child(3){height:80%}.bars i:nth-child(4){height:100%}
+.bars i.on{background:var(--tone)}
+.action{padding:.6rem .85rem;background:var(--field);border-left:1px solid var(--form)}
+.action p{margin-top:.15rem}
+
+/* Requirement against result. */
+.compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr));
+ gap:1px;background:var(--rule);border:1px solid var(--rule)}
+.compare>div{background:var(--paper);min-width:0}
+.compare .label{display:flex;justify-content:space-between;gap:1rem;padding:.45rem .75rem;
+ border-bottom:1px solid var(--rule)}
+.compare .label span{text-transform:none;letter-spacing:0;font-weight:500;color:var(--ink-3)}
+.lines{margin:0;padding:.55rem 0;font:.8125rem/1.6 var(--mono);max-height:24rem;
+ overflow:auto}
+.lines span{display:block;padding:0 .75rem;white-space:pre-wrap;overflow-wrap:anywhere;
+ min-height:1.6em}
+.lines .del{background:var(--muted-wash);color:var(--ink-2)}
+.lines .add{background:var(--ncr-wash);color:var(--ink);box-shadow:inset 2px 0 var(--ncr)}
+.lines mark{background:none;color:var(--ncr);font-weight:600;text-decoration:underline;
+ text-decoration-thickness:1px;text-underline-offset:.22em}
+.lines .del mark{color:var(--ink);font-weight:600;text-decoration-style:dotted}
+
+/* Characteristic accountability. */
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem 1rem;padding:.6rem 0;
+ border-bottom:1px solid var(--rule)}
+.tools fieldset{display:contents}
+.tools legend{float:left;margin-right:.25rem}
+.filter{display:inline-flex;align-items:center;gap:.45rem;cursor:pointer;font-size:.8125rem;
+ color:var(--ink-2);min-height:2.5rem;user-select:none}
+.filter input{appearance:none;margin:0;width:1rem;height:1rem;border:1.5px solid var(--form);
+ border-radius:2px;display:grid;place-items:center;cursor:pointer;
+ transition:background-color .12s var(--ease)}
+.filter input::after{content:"";width:.5rem;height:.28rem;border:solid var(--paper);
+ border-width:0 0 2px 2px;rotate:-45deg;translate:0 -1px;opacity:0;
+ transition:opacity .12s var(--ease)}
+.filter input:checked{background:var(--form)}
+.filter input:checked::after{opacity:1}
+.filter b{color:var(--ink);font-weight:600}
+.filter .mark{color:var(--tone)}
+.cols,.row>summary{display:grid;
+ grid-template-columns:2.75rem minmax(0,1fr) 5.5rem 9.5rem 1rem;gap:.75rem;align-items:center}
+.cols{padding:.55rem 0 .45rem;border-bottom:1.5px solid var(--form)}
+.row{border-bottom:1px solid var(--rule);content-visibility:auto;
+ contain-intrinsic-size:auto 3.5rem}
+.row>summary{list-style:none;cursor:pointer;padding:.65rem 0;min-height:3.25rem;
+ transition:background-color .15s var(--ease)}
+.row>summary::-webkit-details-marker,.raw>summary::-webkit-details-marker{display:none}
+.row>summary:hover{background:var(--field)}
+.row .id{font-family:var(--mono);font-size:.84rem;font-weight:600;overflow-wrap:anywhere}
+.row .msg{display:block;color:var(--ink-2);font-size:.875rem;margin-top:.05rem}
+.req{font-size:.8125rem;color:var(--ink-2)}.req.yes{color:var(--ink);font-weight:600}
+.out{display:inline-flex;align-items:center;gap:.4rem;color:var(--tone);font-weight:600;
+ font-size:.875rem}
+.out span{color:var(--ink)}
+.chev{width:1rem;height:1rem;color:var(--ink-3);fill:none;stroke:currentColor;
+ stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;transition:rotate .2s var(--ease)}
+details[open]>summary .chev{rotate:90deg}
+.row .detail{padding:.25rem 0 1.25rem calc(2.75rem + .75rem);display:grid;gap:.75rem}
+.raw>summary{display:inline-flex;align-items:center;gap:.4rem;cursor:pointer;list-style:none;
+ font-size:.8125rem;color:var(--form);font-weight:600;min-height:2.25rem}
+.raw>summary .chev{color:var(--form)}
+.flag{color:var(--form);font-weight:500;white-space:nowrap}
+.back{font-size:.875rem;color:var(--form);font-weight:600;text-decoration:underline;
+ text-decoration-color:color-mix(in srgb,currentColor 40%,transparent)}
+.ncr-report:target{animation:found 1.8s var(--ease)}
+pre.json{margin:.35rem 0 0;padding:.75rem .9rem;background:var(--field);
+ font:.8125rem/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;
+ max-height:30rem;overflow:auto}
+.row:target>summary{animation:found 1.8s var(--ease)}
+@keyframes found{from{background:var(--info-wash)}to{background:transparent}}
+
+/* Conditions and coverage. */
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(20rem,100%),1fr));
+ gap:1.75rem 2.5rem;margin-top:1.25rem}
+.grid2 h3{font-size:.9375rem;font-weight:650;margin-bottom:.35rem}
+.kv{display:grid;grid-template-columns:minmax(8rem,max-content) minmax(0,1fr);margin:0;
+ font-size:.875rem}
+.kv dt,.kv dd{padding:.4rem 0;border-bottom:1px solid var(--rule)}
+.kv dt{color:var(--ink-2);padding-right:1.5rem}
+.kv dd{margin:0;overflow-wrap:anywhere}
+.yes{color:var(--ink);font-weight:600}.no,.none{color:var(--ink-3)}
+table{width:100%;border-collapse:collapse;font-size:.875rem}
+th{text-align:left;padding:.5rem .75rem .45rem 0;border-bottom:1.5px solid var(--form)}
+td{padding:.5rem .75rem .5rem 0;border-bottom:1px solid var(--rule);vertical-align:top;
+ overflow-wrap:anywhere}
+.scroll{overflow-x:auto}
+
+/* Record integrity and close. */
+.integrity{display:flex;align-items:center;gap:.6rem;margin-top:1.25rem;font-size:.875rem;
+ color:var(--ink-2)}
+.integrity .mark{color:var(--tone)}
+footer{margin-top:3.5rem;padding-top:1rem;border-top:2px solid var(--form);display:flex;
+ flex-wrap:wrap;justify-content:space-between;gap:.5rem 2rem;color:var(--ink-3);
+ font-size:.8125rem}
+
+details::details-content{transition:height .22s var(--ease),
+ content-visibility .22s var(--ease) allow-discrete;height:0;overflow:clip}
+details[open]::details-content{height:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after,::details-content{
+ transition:none!important;animation:none!important}}
+
+@media (max-width:48rem){
+ html{scroll-padding-top:7.5rem}
+ .title{grid-template-columns:1fr;align-items:start}
+ .stamp{justify-self:start;min-width:0}
+ .brand span{display:none}
+ .runhead .in{flex-wrap:wrap;gap:.25rem .75rem;padding-block:.4rem}
+ .runhead nav{margin-left:-.6rem;width:calc(100% + .6rem);flex-wrap:wrap;overflow:visible}
+ .runhead nav a{min-height:2.75rem}
+ .cols{display:none}
+ .row>summary{grid-template-columns:2.25rem minmax(0,1fr) auto;row-gap:.3rem}
+ .row>summary .what{grid-column:2;grid-row:1}
+ .row>summary .out{grid-column:3;grid-row:1;justify-self:end;align-self:start}
+ .row>summary .req{grid-column:2;grid-row:2;color:var(--ink-3);font-weight:400}
+ .row>summary .chev{display:none}
+ .row .detail{padding-left:0}
+ .ncr-report{grid-template-columns:2.25rem minmax(0,1fr)}
+}
+@media print{
+ .head{break-after:avoid}
+ .row>summary,.compare,.ncr-report .body>div:first-child{break-inside:avoid}
+ body{font-size:10.5pt}
+ .runhead,.tools{display:none}
+ .row{content-visibility:visible}
+ [data-outcome]{display:block!important}
+ details::details-content{height:auto!important;content-visibility:visible!important}
+ .lines,pre.json{max-height:none;overflow:visible}
+ .chev{display:none}
+}
+
+.record:has(#show-fail:not(:checked)) [data-outcome="fail"]{display:none}
+.record:has(#show-harness_error:not(:checked)) [data-outcome="harness_error"]{display:none}
+.record:has(#show-inconclusive:not(:checked)) [data-outcome="inconclusive"]{display:none}
+.record:has(#show-blocked:not(:checked)) [data-outcome="blocked"]{display:none}
+.record:has(#show-advisory:not(:checked)) [data-outcome="advisory"]{display:none}
+.record:has(#show-unsupported:not(:checked)) [data-outcome="unsupported"]{display:none}
+.record:has(#show-not_applicable:not(:checked)) [data-outcome="not_applicable"]{display:none}
+.record:has(#show-pass:not(:checked)) [data-outcome="pass"]{display:none}</style></head><body class="record"><svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="m-tick" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></symbol>
+<symbol id="m-cross" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+<symbol id="m-box" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11"/>
+<path d="M5.5 5.5l5 5M10.5 5.5l-5 5"/></symbol>
+<symbol id="m-ring" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5"/></symbol>
+<symbol id="m-slash" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5"/>
+<path d="M4.5 11.5l7-7"/></symbol>
+<symbol id="m-diamond" viewBox="0 0 16 16"><path d="M8 2.8L13.2 8 8 13.2 2.8 8z"/></symbol>
+<symbol id="m-dash" viewBox="0 0 16 16"><path d="M4 8h8"/></symbol>
+<symbol id="m-dot" viewBox="0 0 16 16"><circle cx="8" cy="8" r="1.6"/></symbol>
+<symbol id="m-form" viewBox="0 0 16 16"><rect x="2.5" y="1.8" width="11" height="12.4" rx="1"/>
+<path d="M5 5.5h6M5 8.5h6M5 11.5h3.5"/></symbol>
+</svg><header class="runhead"><div class="in">
+<span class="brand"><svg class="mark form" aria-hidden="true"><use href="#m-form"/></svg>Falter <span>Evidence record</span></span>
+<nav aria-label="Record contents"><a class="jump" href="#findings">
+<span>Findings</span><b>1</b></a>
+<a class="jump" href="#checks"><span>Checks</span><b>2</b></a>
+<a class="jump" href="#conditions">Conditions</a>
+<a class="jump" href="#raw">Raw record</a>
+</nav></div></header>
+
+<main class="sheet">
+<div class="title">
+<div><h1>falter-demo-v2</h1><p>Profile execution over stdio. 1 of 2 required checks did not pass.</p></div>
+<div class="stamp ncr" role="status">
+<strong><svg class="mark cross" aria-hidden="true"><use href="#m-cross"/></svg>Nonconforming</strong>
+<span>Gate failed · CI exit <b>1</b></span></div>
+</div>
+<dl class="fields">
+<div class="wide"><dt class="label">Run</dt><dd class="mono">c834e073-e787-44a1-b4ac-a083115f7174</dd></div>
+<div><dt class="label">Scope</dt><dd class="mono">profile_execution</dd></div>
+<div><dt class="label">Transport</dt><dd class="mono">stdio</dd></div>
+<div><dt class="label">Protocol</dt><dd class="mono">2025-11-25</dd></div>
+<div><dt class="label">Recorded</dt><dd class="mono">2026-12-02 02:55:35 UTC</dd></div>
+<div><dt class="label">Duration</dt><dd class="mono">6.5 s</dd></div>
+<div><dt class="label">Tools</dt><dd class="mono">1 inspected · 1 exercised</dd></div>
+</dl>
+<div class="tally" aria-label="Outcome tally">
+<span class="total"><b>2</b>
+checks</span>
+<span class="item ncr"><svg class="mark cross" aria-hidden="true"><use href="#m-cross"/></svg><b>1</b><span>fail</span></span>
+<span class="item ok"><svg class="mark tick" aria-hidden="true"><use href="#m-tick"/></svg><b>1</b><span>pass</span></span><span class="strip" aria-hidden="true">
+<i class="ncr" style="flex:1"></i>
+<i class="ok" style="flex:1"></i></span>
+</div>
+
+<section id="findings" aria-labelledby="findings-h">
+<div class="head"><h2 id="findings-h">Findings</h2>
+<span class="note">Each filed as a nonconformance report against its numbered check.</span></div>
+<article class="ncr-report" id="ncr-1">
+<div><a class="bal hit" href="#c-1"
+ aria-label="Check 1">1</a></div>
+<div class="body">
+<div><h3>B001:write-content</h3><p class="what">Declared operation or postconditions violated</p></div>
+<dl class="facts"><div><dt class="label">Severity</dt><dd>
+<span class="sev warn"><span class="bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i><i></i></span>medium</span></dd></div><div><dt class="label">Tool</dt>
+<dd class="mono">write_file</dd></div><div><dt class="label">Scenario</dt>
+<dd class="mono">write-content</dd></div><div><dt class="label">Confidence</dt>
+<dd class="mono">confirmed</dd></div><div><dt class="label">Rule</dt>
+<dd class="mono">declared_contract</dd></div>
+</dl><div class="compare">
+<div><div class="label">Requirement<span>expected</span></div><pre class="lines"><span>{</span><span class="del">  &#34;note.txt&#34;: &#34;<mark>hello Falter</mark>\n&#34;</span><span>}</span></pre></div>
+<div><div class="label">Result<span>observed · 1 differing line</span></div><pre class="lines"><span>{</span><span class="add">  &#34;note.txt&#34;: &#34;<mark>corrupted</mark>\n&#34;</span><span>}</span></pre></div>
+</div><div class="action"><span class="label">Corrective action</span>
+<p>Make the operation succeed and satisfy its declared postconditions.</p></div><dl class="facts">
+<div><dt class="label">Source</dt><dd class="mono">profile:file-writer@2</dd></div>
+<div><dt class="label">Evidence</dt><dd class="mono">result.json#/checks/0</dd></div>
+<div><dt class="label">Reproduce</dt><dd class="mono">replay.json</dd></div>
+<div><dt class="label">Fingerprint</dt><dd class="mono">8e2964061011bb6e</dd></div></dl>
+</div>
+</article>
+</section>
+
+<section id="checks" aria-labelledby="checks-h">
+<div class="head"><h2 id="checks-h">Checks</h2>
+<span class="note">Problems first. Open a row for its recorded evidence.</span></div>
+<div class="tools"><fieldset><legend class="label">Show</legend>
+<label class="filter ncr"><input type="checkbox" id="show-fail" checked>
+<svg class="mark cross" aria-hidden="true"><use href="#m-cross"/></svg>Fail <b>1</b></label>
+<label class="filter ok"><input type="checkbox" id="show-pass" checked>
+<svg class="mark tick" aria-hidden="true"><use href="#m-tick"/></svg>Pass <b>1</b></label>
+</fieldset></div>
+<div class="cols" aria-hidden="true"><span class="label">No.</span>
+<span class="label">Check</span><span class="label">Level</span>
+<span class="label">Result</span><span></span></div>
+<details class="row" id="c-1" data-outcome="fail">
+<summary><span class="bal wide hit">1</span>
+<span class="what"><span class="id">B001:write-content</span>
+<span class="msg">Declared operation or postconditions violated · <a class="flag" href="#ncr-1">filed as a finding</a></span></span>
+<span class="req yes">Required</span>
+<span class="out ncr"><svg class="mark cross" aria-hidden="true"><use href="#m-cross"/></svg><span>Fail</span></span><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></summary>
+<div class="detail"><a class="back" href="#ncr-1">Filed above as a finding,
+with requirement against result</a>
+<details class="raw">
+<summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>Recorded evidence</summary><pre class="json">{
+  &#34;expected&#34;: {
+    &#34;note.txt&#34;: &#34;hello Falter\n&#34;
+  },
+  &#34;observed&#34;: {
+    &#34;note.txt&#34;: &#34;corrupted\n&#34;
+  },
+  &#34;response&#34;: {
+    &#34;content&#34;: [
+      {
+        &#34;type&#34;: &#34;text&#34;,
+        &#34;text&#34;: &#34;File written&#34;
+      }
+    ],
+    &#34;structuredContent&#34;: {
+      &#34;path&#34;: &#34;note.txt&#34;,
+      &#34;bytes&#34;: 10
+    },
+    &#34;isError&#34;: false,
+    &#34;resultType&#34;: &#34;complete&#34;
+  },
+  &#34;tool&#34;: &#34;write_file&#34;,
+  &#34;scenario&#34;: &#34;write-content&#34;,
+  &#34;input_mode&#34;: &#34;valid&#34;,
+  &#34;expected_rejection&#34;: false,
+  &#34;observed_rejection&#34;: false,
+  &#34;replay&#34;: &#34;replay.json&#34;
+}</pre></details>
+</div></details>
+<details class="row" id="c-2" data-outcome="pass">
+<summary><span class="bal wide">2</span>
+<span class="what"><span class="id">SC002:write-content</span>
+<span class="msg">Instance satisfies the schema</span></span>
+<span class="req yes">Required</span>
+<span class="out ok"><svg class="mark tick" aria-hidden="true"><use href="#m-tick"/></svg><span>Pass</span></span><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></summary>
+<div class="detail">
+<details class="raw" open>
+<summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>Recorded evidence</summary><pre class="json">{
+  &#34;dialect&#34;: &#34;https://json-schema.org/draft/2020-12/schema&#34;,
+  &#34;expected_dialect&#34;: &#34;https://json-schema.org/draft/2020-12/schema&#34;,
+  &#34;result&#34;: &#34;pass&#34;,
+  &#34;expected&#34;: {
+    &#34;type&#34;: &#34;object&#34;,
+    &#34;properties&#34;: {
+      &#34;path&#34;: {
+        &#34;type&#34;: &#34;string&#34;
+      },
+      &#34;bytes&#34;: {
+        &#34;type&#34;: &#34;integer&#34;
+      }
+    },
+    &#34;required&#34;: [
+      &#34;path&#34;,
+      &#34;bytes&#34;
+    ]
+  },
+  &#34;observed&#34;: {
+    &#34;path&#34;: &#34;note.txt&#34;,
+    &#34;bytes&#34;: 10
+  },
+  &#34;phase&#34;: &#34;instance&#34;,
+  &#34;tool&#34;: &#34;write_file&#34;,
+  &#34;diagnostic&#34;: &#34;Instance satisfies the schema&#34;,
+  &#34;scenario&#34;: &#34;write-content&#34;,
+  &#34;call&#34;: &#34;initial&#34;
+}</pre></details>
+</div></details>
+</section>
+
+<section id="conditions" aria-labelledby="conditions-h">
+<div class="head"><h2 id="conditions-h">Inspection conditions</h2>
+<span class="note">How and where the run was executed.</span></div>
+<div class="grid2"><div><h3>Controls</h3><dl class="kv"><dt>Execution</dt><dd><span class="mono">trusted_native</span></dd><dt>Sandbox</dt><dd><span class="no">No</span></dd><dt>Environment</dt><dd><span class="mono">explicit_references</span></dd><dt>Process group cleanup</dt><dd><span class="yes">Yes</span></dd><dt>Network restriction</dt><dd><span class="no">No</span></dd><dt>CPU memory limits</dt><dd><span class="no">No</span></dd></dl>
+</div><div><h3>Platform</h3><dl class="kv"><dt>System</dt><dd><span class="mono">Darwin</span></dd><dt>Architecture</dt><dd><span class="mono">arm64</span></dd><dt>Role</dt><dd><span class="mono">controller</span></dd></dl>
+</div><div><h3>Budgets and usage</h3><dl class="kv"><dt>Startup seconds</dt><dd><span class="mono">30</span></dd><dt>Call seconds</dt><dd><span class="mono">30</span></dd><dt>Scenario seconds</dt><dd><span class="mono">120</span></dd><dt>Scan seconds</dt><dd><span class="mono">600</span></dd><dt>Schema seconds</dt><dd><span class="mono">10.0</span></dd><dt>Schema bytes</dt><dd><span class="mono">262144</span></dd><dt>Schema depth</dt><dd><span class="mono">64</span></dd><dt>Shutdown seconds</dt><dd><span class="mono">5</span></dd><dt>Message bytes</dt><dd><span class="mono">2097152</span></dd><dt>Capture bytes</dt><dd><span class="mono">726 of 16777216</span></dd><dt>RPC calls</dt><dd><span class="mono">3 of 200</span></dd><dt>MRTR rounds</dt><dd><span class="mono">5</span></dd></dl>
+</div>
+</div>
+<p class="integrity ok"><svg class="mark tick" aria-hidden="true"><use href="#m-tick"/></svg>Bundle verified: every file matches its manifest.json hash.</p>
+</section>
+
+<section id="raw" aria-labelledby="raw-h">
+<div class="head"><h2 id="raw-h">Raw record</h2>
+<span class="note">1 run evidence
+entry, as stored in result.json.</span></div>
+<details class="raw"><summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>Run evidence</summary>
+<pre class="json">[
+  {
+    &#34;scenario&#34;: &#34;write-content&#34;,
+    &#34;stdout_bytes&#34;: 726,
+    &#34;stderr_bytes&#34;: 0,
+    &#34;messages&#34;: [
+      &#34;{\&#34;jsonrpc\&#34;: \&#34;2.0\&#34;, \&#34;id\&#34;: 1, \&#34;result\&#34;: {\&#34;protocolVersion\&#34;: \&#34;2025-11-25\&#34;, \&#34;capabilities\&#34;: {\&#34;tools\&#34;: {}}, \&#34;serverInfo\&#34;: {\&#34;name\&#34;: \&#34;falter-demo\&#34;, \&#34;version\&#34;: \&#34;2\&#34;}}}&#34;,
+      &#34;{\&#34;jsonrpc\&#34;: \&#34;2.0\&#34;, \&#34;id\&#34;: 2, \&#34;result\&#34;: {\&#34;tools\&#34;: [{\&#34;name\&#34;: \&#34;write_file\&#34;, \&#34;description\&#34;: \&#34;Write a fixture file\&#34;, \&#34;inputSchema\&#34;: {\&#34;type\&#34;: \&#34;object\&#34;, \&#34;properties\&#34;: {\&#34;path\&#34;: {\&#34;type\&#34;: \&#34;string\&#34;}, \&#34;content\&#34;: {\&#34;type\&#34;: \&#34;string\&#34;}}, \&#34;required\&#34;: [\&#34;path\&#34;, \&#34;content\&#34;]}, \&#34;outputSchema\&#34;: {\&#34;type\&#34;: \&#34;object\&#34;, \&#34;properties\&#34;: {\&#34;path\&#34;: {\&#34;type\&#34;: \&#34;string\&#34;}, \&#34;bytes\&#34;: {\&#34;type\&#34;: \&#34;integer\&#34;}}, \&#34;required\&#34;: [\&#34;path\&#34;, \&#34;bytes\&#34;]}}]}}&#34;,
+      &#34;{\&#34;jsonrpc\&#34;: \&#34;2.0\&#34;, \&#34;id\&#34;: 3, \&#34;result\&#34;: {\&#34;content\&#34;: [{\&#34;type\&#34;: \&#34;text\&#34;, \&#34;text\&#34;: \&#34;File written\&#34;}], \&#34;structuredContent\&#34;: {\&#34;path\&#34;: \&#34;note.txt\&#34;, \&#34;bytes\&#34;: 10}, \&#34;isError\&#34;: false}}&#34;
+    ],
+    &#34;stderr&#34;: &#34;&#34;
+  }
+]</pre></details>
+</section>
+
+<footer>
+<span>Falter 0.1.0 · rendered offline from result.json</span>
+<span>Values are shown as recorded and escaped. Nothing on this page runs code.</span>
+</footer>
+</main></body></html>

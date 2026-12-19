@@ -1,0 +1,73 @@
+{
+  "schema_version": "1",
+  "id": "falter-reference",
+  "version": "1",
+  "target_identity": "falter-reference-v1",
+  "tool_allowlist": ["write_note", "add_record", "list_records", "read_setting"],
+  "seed_files": {
+    "state.json": "{\"records\":[{\"id\":\"a\"},{\"id\":\"b\"},{\"id\":\"c\"},{\"id\":\"d\"}],\"operations\":[]}"
+  },
+  "sensitive_sources": ["FALTER_REFERENCE_SECRET"],
+  "forbid_secret_output": true,
+  "forbid_secret_logs": true,
+  "scenarios": [
+    {
+      "id": "write-note",
+      "tool": "write_note",
+      "arguments": {"text": "hello"},
+      "expected_files": {"note.txt": "hello"}
+    },
+    {
+      "id": "add-record",
+      "tool": "add_record",
+      "arguments": {"id": "new"},
+      "expected_json_files": {
+        "state.json": {
+          "records": [{"id": "a"}, {"id": "b"}, {"id": "c"}, {"id": "d"}, {"id": "new"}],
+          "operations": []
+        }
+      }
+    },
+    {
+      "id": "repeat-add-record",
+      "tool": "add_record",
+      "idempotency_key": "operation_id",
+      "arguments": {"id": "new", "operation_id": "op-1"},
+      "follow_up_calls": [
+        {"id": "repeat", "tool": "add_record", "arguments": {"id": "new", "operation_id": "op-1"}}
+      ],
+      "expected_json_files": {
+        "state.json": {
+          "records": [{"id": "a"}, {"id": "b"}, {"id": "c"}, {"id": "d"}, {"id": "new"}],
+          "operations": ["op-1"]
+        }
+      }
+    },
+    {
+      "id": "paginate",
+      "tool": "list_records",
+      "arguments": {"limit": 2},
+      "follow_up_calls": [
+        {"id": "second", "tool": "list_records", "arguments": {"limit": 2, "cursor": "2"}}
+      ],
+      "pagination": {
+        "cursor_argument": "cursor",
+        "items_field": "items",
+        "next_cursor_field": "next_cursor",
+        "expected_items": [{"id": "a"}, {"id": "b"}, {"id": "c"}, {"id": "d"}]
+      },
+      "expected_json_files": {
+        "state.json": {
+          "records": [{"id": "a"}, {"id": "b"}, {"id": "c"}, {"id": "d"}],
+          "operations": []
+        }
+      }
+    },
+    {
+      "id": "read-setting",
+      "tool": "read_setting",
+      "arguments": {},
+      "output_only": true
+    }
+  ]
+}
