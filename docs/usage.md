@@ -590,7 +590,7 @@ preparing a target configuration, call it with `target`, optional `profile`, exp
 installation, argument arrays, and the caller workspace. It uploads no evidence.
 
 Inside this repository the Action is referenced as `./.github/actions/falter`. From another
-repository, reference it with a release tag: `marsh15/Falter/.github/actions/falter@v0.1.0`.
+repository, reference it with a release tag: `marsh15/falter-mcp/.github/actions/falter@v0.1.0`.
 The Action installs Falter from its own checkout, so the caller needs only its target and
 profile or setup files. A private copy of Falter can be used this way only by repositories
 an administrator has granted Action access to.

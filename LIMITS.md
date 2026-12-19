@@ -1,6 +1,11 @@
 # Limits
 
-What Falter does not do or guarantee in v1.
+These limits apply to Falter 0.1.0. Use Python 3.12 or 3.13 on Linux or macOS.
+
+- Treat bundles as private. Redaction covers known values and common JSON spellings.
+  Transformed values can still appear in evidence.
+- Under load, a deadline can expire before a required check finishes. Review the
+  incomplete result and retry in a fresh output directory with sufficient resources.
 
 ## Execution and safety
 

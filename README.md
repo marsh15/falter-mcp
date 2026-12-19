@@ -1,6 +1,6 @@
 # Falter
 
-[![CI](https://github.com/marsh15/Falter/actions/workflows/ci.yml/badge.svg)](https://github.com/marsh15/Falter/actions/workflows/ci.yml)
+[![CI](https://github.com/marsh15/falter-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/marsh15/falter-mcp/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Python 3.12–3.13](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)](pyproject.toml)
 
@@ -18,12 +18,28 @@ across 26 defects and reported zero findings in six clean control runs.
 
 ![Falter inspection report for a fixture that returned success but did not write the expected file contents](docs/media/report.png)
 
+## Install the CLI
+
+Download the wheel from [Falter 0.1.0](https://github.com/marsh15/falter-mcp/releases/tag/v0.1.0).
+From the download directory, install it in an isolated environment on Linux or macOS.
+
+```sh
+uv tool install --python 3.13 ./falter-0.1.0-py3-none-any.whl
+falter --help
+```
+
+The wheel contains the CLI. For the demo files and recipes, use the checkout below
+or unpack the release source archive. The quickstart uses its own environment, so
+you can skip the wheel installation.
+
 ## Quickstart
 
 From a checkout on Linux or macOS, use Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/).
 The bundled file-writer example uses a temporary fixture and needs no credentials or Docker.
 
 ```sh
+git clone --branch v0.1.0 https://github.com/marsh15/falter-mcp.git
+cd falter-mcp
 uv sync --locked
 mkdir -p .falter
 uv run --locked python examples/configure_demo.py fixed > .falter/target.json
@@ -33,6 +49,10 @@ uv run --locked falter scorecard .falter/demo --output .falter/demo-card.json \
   --badge .falter/demo-badge.json --sarif .falter/demo.sarif
 uv run --locked falter report .falter/demo
 ```
+
+Expect `Checks: 2; CI exit: 0`. Open `.falter/demo/report.html` locally.
+To review the stored checks without starting the server again, run
+`uv run --locked falter replay .falter/demo --reevaluate`.
 
 The profile checks the on-disk file and the tool's structured response. The clean example exits
 `0`. Generate the target with `broken` in place of `fixed` and choose a fresh output directory

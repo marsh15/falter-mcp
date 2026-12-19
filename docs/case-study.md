@@ -38,3 +38,21 @@ nine fixed-version runs. These measurements apply to the recorded fixtures and v
 
 The [sample report](sample-report.html) shows a small file-writing fixture whose tool
 response reports success while the independently observed file contains the wrong value.
+
+## My role and the verdict policy
+
+I set the project direction, made decisions about how Falter interprets evidence,
+and approved the 0.1.0 release. I used AI coding assistants for implementation,
+debugging, regression tests, documentation and release preparation.
+
+I wanted a maintainer to be able to explain a CI failure from the evidence alone.
+One difficult decision was how to handle a missing control observation. For SA001,
+I chose to count a confirmed, policy-prohibited request even when the control request
+never arrived. The recorded request provides direct evidence. If neither request
+arrives, the same conclusion would be unjustified.
+
+The distinction between missing evidence and evidence of failure also matters in
+the file-writer demo. A missing server makes the run incomplete. A successful reply
+paired with incorrect file contents gives the maintainer a specific defect to fix.
+A useful next improvement would be to show which inputs replay can verify before
+a maintainer decides whether to rerun a saved command.
