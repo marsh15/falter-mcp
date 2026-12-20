@@ -66,3 +66,15 @@ they do not establish that an untrusted replay bundle is safe to execute.
 Do not commit private planning material, research evidence, credentials, or unreviewed
 findings. Upstream reports and publication require human review. See [SECURITY.md](SECURITY.md)
 for private reporting guidance and [README.md](README.md) for supported capabilities.
+
+## Publish a release
+
+Update the version in pyproject.toml and src/falter/__init__.py, refresh uv.lock
+and record the changes in CHANGELOG.md. Wait for main CI to pass on that commit.
+Run the Release workflow from main once. It creates a GitHub release and attaches
+the wheel, source archive and SHA256SUMS. Use a new version for changed files.
+
+PyPI is opt-in. Before enabling it, configure a PyPI trusted publisher for
+marsh15/falter-mcp, release.yml and the pypi environment. If only the upload
+fails, rerun the failed job after correcting publisher settings. For a previously
+released GitHub-only version, verify and upload its existing assets separately.

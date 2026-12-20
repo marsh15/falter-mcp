@@ -32,6 +32,8 @@ The wheel contains the CLI. For the demo files and recipes, use the checkout bel
 or unpack the release source archive. The quickstart uses its own environment, so
 you can skip the wheel installation.
 
+[Try the independent developer or maintainer trial](docs/trial.md)
+
 ## Quickstart
 
 From a checkout on Linux or macOS, use Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/).

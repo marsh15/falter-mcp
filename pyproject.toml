@@ -4,9 +4,9 @@ build-backend = "hatchling.build"
 
 [project]
 name = "falter"
-version = "0.1.0"
+version = "0.1.1"
 description = "Evidence-driven behavioral regression testing for MCP servers"
-readme = "README.md"
+readme = "PYPI.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.12,<3.14"

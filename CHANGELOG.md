@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 · 2026-12-20
+
+- Use public repository links and a standalone package description for Python installers.
+- Add a self-service trial, feedback template and manual release workflow.
+- Runtime behavior is unchanged.
+
 ## 0.1.0 · 2026-12-17
 
 ### Checks
