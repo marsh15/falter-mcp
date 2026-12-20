@@ -590,7 +590,7 @@ preparing a target configuration, call it with `target`, optional `profile`, exp
 installation, argument arrays, and the caller workspace. It uploads no evidence.
 
 Inside this repository the Action is referenced as `./.github/actions/falter`. From another
-repository, reference it with a release tag: `marsh15/falter-mcp/.github/actions/falter@v0.1.0`.
+repository, reference it with a release tag: `marsh15/falter-mcp/.github/actions/falter@v0.1.1`.
 The Action installs Falter from its own checkout, so the caller needs only its target and
 profile or setup files. A private copy of Falter can be used this way only by repositories
 an administrator has granted Action access to.
@@ -636,7 +636,7 @@ privileges, resources, scratch space, and cleanup are checked. A passing worker 
 evidence for that specification, not a production hostile-target mode or an escape-proof
 guarantee. General untrusted execution remains disabled.
 
-Version 0.1.0 does not cover OAuth or Tasks conformance, automatic admission of upstream
+Version 0.1.x does not cover OAuth or Tasks conformance, automatic admission of upstream
 servers, portable container reproduction, or a full security fault corpus; see
 [LIMITS.md](../LIMITS.md). Falter never contacts maintainers, publishes findings, provisions
 paid resources, or schedules monitoring on its own.

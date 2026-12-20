@@ -1,6 +1,6 @@
 # Limits
 
-These limits apply to Falter 0.1.0. Use Python 3.12 or 3.13 on Linux or macOS.
+These limits apply to Falter 0.1.x. Use Python 3.12 or 3.13 on Linux or macOS.
 
 - Treat bundles as private. Redaction covers known values and common JSON spellings.
   Transformed values can still appear in evidence.
