@@ -20,11 +20,11 @@ across 26 defects and reported zero findings in six clean control runs.
 
 ## Install the CLI
 
-Download the wheel from [Falter 0.1.0](https://github.com/marsh15/falter-mcp/releases/tag/v0.1.0).
+Download the wheel from [Falter 0.1.1](https://github.com/marsh15/falter-mcp/releases/tag/v0.1.1).
 From the download directory, install it in an isolated environment on Linux or macOS.
 
 ```sh
-uv tool install --python 3.13 ./falter-0.1.0-py3-none-any.whl
+uv tool install --python 3.13 ./falter-0.1.1-py3-none-any.whl
 falter --help
 ```
 
@@ -40,7 +40,7 @@ From a checkout on Linux or macOS, use Python 3.12 or 3.13 and [uv](https://docs
 The bundled file-writer example uses a temporary fixture and needs no credentials or Docker.
 
 ```sh
-git clone --branch v0.1.0 https://github.com/marsh15/falter-mcp.git
+git clone --branch v0.1.1 https://github.com/marsh15/falter-mcp.git
 cd falter-mcp
 uv sync --locked
 mkdir -p .falter

@@ -1,6 +1,6 @@
 # Security and private reporting
 
-Version 0.1.0 runs a target in one of three ways, with different trust:
+Version 0.1.x runs a target in one of three ways, with different trust:
 
 - **Native** (`falter run`, `falter auto --allow-native-auto`): a maintainer-owned stdio
   server started as an ordinary process. There is no sandbox; the target is trusted.
