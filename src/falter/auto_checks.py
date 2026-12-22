@@ -184,7 +184,9 @@ def liveness_check(trace: ToolTrace) -> CheckResult | None:
             return _check(
                 check_id,
                 Outcome.INCONCLUSIVE,
-                "The sandbox ended the call, so this says nothing about the server",
+                "The sandbox ended the call, so this says nothing about the server"
+                if (trace.container or {}).get("oom_killed")
+                else "The server was killed for an unreported reason, possibly the memory limit",
                 basis,
                 tool=trace.name,
                 input_mode=probe.kind,

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **B005** no longer blames a sandboxed server that was killed with SIGKILL when Docker omits
+  the memory-limit flag. The result is inconclusive because the cause is unknown.
+
 ## 0.1.1 · 2026-12-20
 
 - Use public repository links and a standalone package description for Python installers.

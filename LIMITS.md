@@ -31,6 +31,8 @@ These limits apply to Falter 0.1.x. Use Python 3.12 or 3.13 on Linux or macOS.
   hostnames are covered, but a server that reaches its target some other way (a raw socket
   to a literal IPv6 address, say) is not probed.
 - A container the memory limit kills is reported as inconclusive, never as a server defect.
+  Docker does not always report that kill, so any sandboxed server that dies of SIGKILL (exit
+  137) is inconclusive too, including one that kills itself.
 - `replay --trust-target` and `repro` check the recorded hashes of the target's executable and
   script arguments before starting it, but do not hold those files open: whoever can write them
   in between can swap the code, and files the command loads later are never hashed. Keep a

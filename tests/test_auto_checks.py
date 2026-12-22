@@ -3,6 +3,7 @@ import sys
 import time
 from pathlib import Path
 
+from falter.auto import _sandbox_stop
 from falter.auto_checks import (
     ProbeRecord,
     ToolTrace,
@@ -14,6 +15,7 @@ from falter.auto_checks import (
     rejection_check,
 )
 from falter.models import Budgets, CheckResult, Outcome
+from falter.sandbox.runtime import ContainerReport
 
 OK = {"isError": False, "content": [], "structuredContent": {"n": 1}}
 REFUSED = {"isError": True, "content": []}
@@ -686,3 +688,37 @@ def test_a_rerun_container_that_could_not_be_removed_is_never_dropped():
     }
     assert all(item.required for item in results)
     assert rerun_cleanup_checks({"t": [clean]}) == []
+
+
+def sandboxed_death(report, **fields):
+    """The liveness verdict for a sandboxed call that ended with this container report."""
+    item = probe(**{"responsive": False, "exit_code": report.exit_code, **fields})
+    item.harness = _sandbox_stop(report, item)
+    observed = trace(item)
+    observed.container = {**report.as_dict(), "removed": True}
+    return liveness_check(observed)
+
+
+def test_a_memory_kill_docker_reported_is_blamed_on_the_sandbox():
+    check = sandboxed_death(ContainerReport(oom_killed=True, exit_code=137))
+    assert check and check.outcome == Outcome.INCONCLUSIVE
+    assert "sandbox ended the call" in check.message
+
+
+def test_a_sigkill_docker_did_not_explain_is_inconclusive_not_a_server_defect():
+    check = sandboxed_death(ContainerReport(oom_killed=False, exit_code=137))
+    assert check and check.outcome == Outcome.INCONCLUSIVE
+    assert "unreported reason" in check.message
+    assert "did not report why" in check.evidence["harness"]
+
+
+def test_an_ordinary_crash_in_the_sandbox_is_still_the_servers_defect():
+    for code in (1, 3, 139):
+        check = sandboxed_death(ContainerReport(oom_killed=False, exit_code=code))
+        assert check and check.outcome == Outcome.FAIL
+
+
+def test_a_call_the_server_survived_is_never_blamed_on_the_sandbox():
+    report = ContainerReport(oom_killed=True, exit_code=137)
+    assert _sandbox_stop(report, probe(responsive=True)) is None
+    assert _sandbox_stop(report, probe(sent=False, responsive=None)) is None

@@ -47,7 +47,7 @@ from falter.probes.synth import CannotSynthesize, synthesize
 from falter.runner import assemble_result
 from falter.sandbox.canary import Canary, CanaryEvidenceError
 from falter.sandbox.recipe import Recipe, ScanSetup, Seed
-from falter.sandbox.runtime import ContainerSession, Sandbox
+from falter.sandbox.runtime import ContainerReport, ContainerSession, Sandbox
 from falter.transport import NativeSession
 
 MAX_TOOLS = 100
@@ -55,6 +55,7 @@ CHECK_SCOPE = ["P001/P002", "SC001", "SC002", "SC003", "B005"]
 
 
 MAX_RECORDED_CHANGES = 50
+SIGKILL_EXIT = 137  # 128 + 9, as `docker run` reports it
 DEADLINE_NOTE = "the scan deadline passed before this tool"
 
 
@@ -223,6 +224,21 @@ def _budget_limited(error: TargetError) -> bool:
     return isinstance(error, BudgetExceeded) and not isinstance(error, RequestDeadlineExceeded)
 
 
+def _sandbox_stop(report: ContainerReport, record: ProbeRecord) -> str | None:
+    """Why a call that ended the server cannot be blamed on it, or None if it can.
+
+    Docker sometimes leaves `OOMKilled` false for good after a memory-limit kill, so a server
+    that died of SIGKILL without that flag has an unknown cause, not a proven crash.
+    """
+    if not record.sent or record.responsive is not False:
+        return None
+    if report.oom_killed:
+        return "the container hit its memory limit"
+    if record.exit_code == SIGKILL_EXIT:
+        return "the container was killed with SIGKILL and Docker did not report why"
+    return None
+
+
 async def _run_session(
     target: TargetConfig,
     trace: ToolTrace,
@@ -344,10 +360,8 @@ async def _run_session(
             note = f"the server could not be exercised: {type(exc).__name__}: {exc}"
         if isinstance(session, ContainerSession) and session.report is not None:
             trace.container = session.report.as_dict()
-            if session.report.oom_killed:
-                for record in records:
-                    if record.sent and record.responsive is False:
-                        record.harness = "the container hit its memory limit"
+            for record in records:
+                record.harness = _sandbox_stop(session.report, record)
         if session is not None:
             trace.shutdown = session.shutdown
             trace.shutdown_leaks = [
