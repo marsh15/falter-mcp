@@ -34,6 +34,7 @@ from falter.sandbox.addresses import (
     PRIVATE_NAME,
 )
 from falter.sandbox.runtime import SandboxError, docker, remove_container
+from falter.transport import finish_despite_cancel
 
 __all__ = [
     "CONTROL",
@@ -138,7 +139,7 @@ class Canary:
                 raise SandboxError(f"could not start the canary: {output.splitlines()[-1:]}")
             await canary._wait_until_ready()
         except BaseException:
-            await canary.stop()
+            await canary.stop(starting=True)
             raise
         return canary
 
@@ -185,9 +186,9 @@ class Canary:
             raise CanaryEvidenceError("the canary log is unavailable")
         return [hit for hit in hits if hit.get("kind") == "http" and token in str(hit.get("path"))]
 
-    async def stop(self) -> None:
+    async def stop(self, *, starting: bool = False) -> None:
         try:
-            if not await remove_container(self.name):
+            if not await finish_despite_cancel(remove_container(self.name, starting=starting)):
                 raise SandboxError(f"could not remove canary container {self.name}")
         finally:
             self._directory.cleanup()

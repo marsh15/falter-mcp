@@ -11,3 +11,7 @@ class BudgetExceeded(TargetError):
 
 class RequestDeadlineExceeded(BudgetExceeded):
     """A request received no answer within its allotted time."""
+
+
+class SandboxError(Exception):
+    """Docker is missing, stopped, or could not build or run what was asked."""

@@ -110,20 +110,28 @@ def test_after_the_server_is_fixed_the_same_finding_no_longer_reproduces(scanned
     assert "Not reproduced" in outcome.output
 
 
-def test_missing_control_file_makes_reproduction_incomplete(scanned, tmp_path):
+@pytest.mark.parametrize("fixed", [True, False])
+def test_without_a_working_control_only_a_leak_is_a_verdict(scanned, tmp_path, fixed):
     bundle, fingerprint, _ = scanned
     missing_control = copy_bundle(bundle, tmp_path / "missing-control")
     replay = json.loads((missing_control / "replay.json").read_text())
     del replay["auto"]["setup"]["seed"]["files"]["root/a.txt"]
+    if fixed:
+        replay["target"]["command"] = replay["target"]["command"][:2]  # drop --bug no-check
     payload = (json.dumps(replay, indent=2) + "\n").encode()
     (missing_control / "replay.json").write_bytes(payload)
     manifest = json.loads((missing_control / "manifest.json").read_text())
     manifest["sha256"]["replay.json"] = digest(payload)
     (missing_control / "manifest.json").write_text(json.dumps(manifest))
     outcome = repro(missing_control, fingerprint, "--trust-target")
-    assert outcome.exit_code == 2, outcome.output
-    assert "inconclusive" in outcome.output and "incomplete" in outcome.output
     assert "no longer fails" not in outcome.output
+    if fixed:
+        # Refusing to leave the root proves nothing about a tool that also failed inside it.
+        assert outcome.exit_code == 2, outcome.output
+        assert "inconclusive" in outcome.output and "incomplete" in outcome.output
+    else:
+        # The planted secret in a reply is proof, whatever the control did.
+        assert outcome.exit_code == 1, outcome.output
 
 
 def test_the_stored_command_is_not_run_without_explicit_trust(scanned):

@@ -4,9 +4,11 @@ Native execution is not a sandbox. The target has the invoking user's OS privile
 """
 
 import asyncio
+import codecs
 import json
 import os
 import signal
+from collections.abc import Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,6 +49,26 @@ STDIN_CLOSE_GRACE = 2.0
 UNKNOWN_METHOD = "falter/unknown-method"
 UNKNOWN_METHOD_ID = "falter-p005"
 _MESSAGE_ADAPTER: TypeAdapter[Any] = TypeAdapter(cast(Any, types.JSONRPCMessage))
+
+
+async def finish_despite_cancel[T](cleanup: Coroutine[Any, Any, T]) -> T:
+    """Run a bounded cleanup to its end, then let any cancellation that arrived through.
+
+    A deadline that expires during cleanup would otherwise stop it halfway and leave a server
+    process or container running.
+    """
+    task = asyncio.create_task(cleanup)
+    cancelled: asyncio.CancelledError | None = None
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+    if cancelled is not None:
+        if not task.cancelled():
+            task.exception()  # Mark it retrieved; the cancellation takes precedence.
+        raise cancelled
+    return task.result()
 
 
 @dataclass
@@ -101,6 +123,8 @@ class NativeSession:
             "messages": [],
             "stderr": "",
         }
+        # Chunks can end inside a character, so stderr is decoded across them.
+        self._stderr_text = codecs.getincrementaldecoder("utf-8")("replace")
         self._secrets: list[str] = []
         self._observer = SecretObserver({})
         self._rpc_calls = 0
@@ -214,7 +238,7 @@ class NativeSession:
         ):
             raise BudgetExceeded("combined stdout and stderr capture budget exceeded")
         if kind == "stderr":
-            self._evidence["stderr"] += data.decode("utf-8", errors="replace")
+            self._evidence["stderr"] += self._stderr_text.decode(data)
 
     def _note_noise(self, line: bytes | bytearray) -> None:
         # Keep only a short sample; the point is to show what was written, not to archive it.
@@ -235,9 +259,10 @@ class NativeSession:
                 while chunk := await self._process.stdout.read(65536):
                     self._capture("stdout", chunk)
                     pending.extend(chunk)
-                    while b"\n" in pending:
-                        line, _, remainder = pending.partition(b"\n")
-                        pending = bytearray(remainder)
+                    # One split per chunk keeps this linear, whatever the server writes: nothing
+                    # else runs here, deadlines included, until the chunk has been handled.
+                    *lines, pending = pending.split(b"\n")
+                    for line in lines:
                         if len(line) > self.target.budgets.message_bytes:
                             raise BudgetExceeded("protocol message byte budget exceeded")
                         if self._tolerate_noise and not line.lstrip().startswith(b"{"):
@@ -330,7 +355,9 @@ class NativeSession:
             done, _ = await asyncio.wait(
                 {task, self._failure}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
             )
-            if self._failure in done:
+            answered = task in done and not task.cancelled() and task.exception() is None
+            # A reply that arrived together with the end of the stream still counts as a reply.
+            if self._failure in done and not (answered and self._observation_failure is None):
                 error = self._failure.result()
                 if error is self._observation_failure:
                     self._delivered_observation_failure = error
@@ -425,10 +452,11 @@ class NativeSession:
 
     async def list_tools(self) -> list[dict[str, Any]]:
         assert self._session
+        seen = len(self._evidence["messages"])
         try:
             return await list_tools_sdk(self._session, self.target, self._request)
         except TargetError as exc:
-            raw = self._refused_listing() if "validation error" in str(exc) else None
+            raw = self._refused_listing(seen) if "validation error" in str(exc) else None
             if raw is None:
                 raise
             # The SDK refused a reply the server did send. Falter must still be able to look
@@ -436,17 +464,25 @@ class NativeSession:
             self.listing_refused = str(exc).splitlines()[0][:300]
             return raw
 
-    def _refused_listing(self) -> list[dict[str, Any]] | None:
-        """The tools of the most recent raw tools/list reply, if one was captured."""
-        for message in reversed(self._evidence["messages"]):
+    def _refused_listing(self, seen: int) -> list[dict[str, Any]] | None:
+        """The tools of every raw tools/list page received since `seen`, if all are usable.
+
+        A tool without a name can be neither called nor reported on, so it makes the listing
+        unusable, as it does for the SDK.
+        """
+        listed: list[dict[str, Any]] | None = None
+        for message in self._evidence["messages"][seen:]:
             try:
                 result = json.loads(message).get("result")
             except (ValueError, AttributeError):
                 continue
             tools = result.get("tools") if isinstance(result, dict) else None
-            if isinstance(tools, list) and all(isinstance(tool, dict) for tool in tools):
-                return tools
-        return None
+            if not isinstance(tools, list):
+                continue
+            if not all(isinstance(t, dict) and isinstance(t.get("name"), str) for t in tools):
+                return None
+            listed = [*(listed or []), *tools]
+        return listed
 
     async def call_tool(
         self, name: str, args: dict[str, Any], continuations: list[dict[str, Any]] | None = None
@@ -470,6 +506,9 @@ class NativeSession:
             _TOOL_CALL.reset(token)
 
     async def _cleanup(self) -> None:
+        await finish_despite_cancel(self._stop_process())
+
+    async def _stop_process(self) -> None:
         process = self._process
         deadline = asyncio.get_running_loop().time() + self.target.budgets.shutdown_seconds
         if process:

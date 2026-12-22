@@ -1,16 +1,20 @@
 """Maintainer-facing commands for explicit trusted targets and private artifacts."""
 
 import asyncio
+import os
 import shlex
+import traceback
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
 
 import typer
-from pydantic import ValidationError
 
 from falter import __version__
 from falter.artifacts import load_replay, read_json, write_json
+from falter.errors import SandboxError
 from falter.models import Profile, TargetConfig
 from falter.registry import CHECKS
 
@@ -30,6 +34,43 @@ def _shown(value: object, *, multiline: bool = False) -> str:
         else char.encode("unicode_escape").decode("ascii")
         for char in str(value)
     )
+
+
+@contextmanager
+def _reported(label: str, *, reads_bundle: bool = False) -> Iterator[None]:
+    """The one place where a command's failure becomes a message and an exit status.
+
+    Exit 1 means a required check failed, so nothing else may use it: not a bad configuration, not
+    a broken bundle, and not a defect in Falter, which Python would otherwise exit 1 for.
+    """
+    malformed = (KeyError, TypeError, AttributeError, RecursionError) if reads_bundle else ()
+    try:
+        yield
+    except (typer.Exit, typer.Abort):
+        raise
+    except KeyboardInterrupt:
+        raise typer.Exit(130) from None
+    except SandboxError as exc:
+        typer.echo(f"Sandbox error: {_shown(exc, multiline=True)}", err=True)
+        raise typer.Exit(2) from exc
+    except (ValueError, OSError, *malformed) as exc:
+        typer.echo(f"{label} error: {_shown(exc, multiline=True)}", err=True)
+        raise typer.Exit(2) from exc
+    except Exception as exc:
+        typer.echo(_shown(traceback.format_exc(), multiline=True), err=True)
+        typer.echo("Falter failed: this is a defect in Falter, not a finding", err=True)
+        raise typer.Exit(2) from exc
+
+
+def _new_directory(output: Path | None) -> Path:
+    """Choose the run directory, refusing before the run what could only fail after it."""
+    destination = output or Path(".falter") / str(uuid4())
+    if destination.exists():
+        raise ValueError("output directory already exists; choose a new directory")
+    existing = next(parent for parent in destination.absolute().parents if parent.exists())
+    if not existing.is_dir() or not os.access(existing, os.W_OK | os.X_OK):
+        raise ValueError(f"cannot create the output directory in {existing}")
+    return destination
 
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False)
@@ -60,9 +101,7 @@ def _execute(target: TargetConfig, profile: Profile | None, output: Path | None)
     # of that bootstrap so startup does not consume the validation budget.
     from falter.runner import run as execute_run
 
-    destination = output or Path(".falter") / str(uuid4())
-    if destination.exists():
-        raise ValueError("output directory already exists; choose a new directory")
+    destination = _new_directory(output)
     typer.echo(f"Scope: {'profile execution' if profile else 'inspection (no tool calls)'}")
     typer.echo(
         _NATIVE_EXECUTION
@@ -87,7 +126,7 @@ def run(
     ] = None,
 ) -> None:
     """Inspect a target; invoke tools only with both --profile and --exercise."""
-    try:
+    with _reported("Configuration/artifact"):
         if exercise != (profile is not None):
             raise ValueError("tool execution requires both --profile and --exercise")
         config = _load(target, TargetConfig)
@@ -101,11 +140,6 @@ def run(
                 {**config.model_dump(mode="json"), "protocol_revision": era}
             )
         _execute(config, selected, output)
-    except (ValueError, OSError, ValidationError) as exc:
-        typer.echo(f"Configuration/artifact error: {_shown(exc, multiline=True)}", err=True)
-        raise typer.Exit(2) from exc
-    except KeyboardInterrupt:
-        raise typer.Exit(130) from None
 
 
 @app.command()
@@ -133,17 +167,15 @@ def auto(
 
     from falter.auto import run_auto
     from falter.sandbox.recipe import Recipe, ScanSetup
-    from falter.sandbox.runtime import SandboxError, prepare
+    from falter.sandbox.runtime import prepare
     from falter.scorecard import build_scorecard
 
-    try:
+    with _reported("Configuration/artifact"):
         if (target is None) == (recipe is None):
             raise ValueError("give either a target (native) or --recipe (sandbox), not both")
         if recipe is not None and (setup is not None or allow_native_auto):
             raise ValueError("--recipe carries its own setup and needs no native consent")
-        destination = output or Path(".falter") / str(uuid4())
-        if destination.exists():
-            raise ValueError("output directory already exists; choose a new directory")
+        destination = _new_directory(output)
         typer.echo("Scope: automatic tier (generated tool calls)")
         if recipe is not None:
             parsed = Recipe.model_validate_json(json.dumps(read_json(recipe, limit=1024 * 1024)))
@@ -192,14 +224,6 @@ def auto(
             )
             typer.echo(_shown(f"Finding {item['check_id']}: {command}"))
         raise typer.Exit(result["exit_code"])
-    except SandboxError as exc:
-        typer.echo(f"Sandbox error: {_shown(exc, multiline=True)}", err=True)
-        raise typer.Exit(2) from exc
-    except (ValueError, OSError, ValidationError) as exc:
-        typer.echo(f"Configuration/artifact error: {_shown(exc, multiline=True)}", err=True)
-        raise typer.Exit(2) from exc
-    except KeyboardInterrupt:
-        raise typer.Exit(130) from None
 
 
 @app.command()
@@ -215,7 +239,7 @@ def replay(
     ] = False,
 ) -> None:
     """Verify a local bundle and repeat its concrete cases in fresh fixtures."""
-    try:
+    with _reported("Replay", reads_bundle=True):
         if reevaluate:
             from falter.reevaluate import reevaluate as judge_again
 
@@ -232,11 +256,6 @@ def replay(
             raise ValueError("review the stored target configuration, then supply --trust-target")
         target, profile = load_replay(bundle)
         _execute(target, profile, output)
-    except (ValueError, OSError, KeyError, TypeError) as exc:
-        typer.echo(f"Replay error: {_shown(exc, multiline=True)}", err=True)
-        raise typer.Exit(2) from exc
-    except KeyboardInterrupt:
-        raise typer.Exit(130) from None
 
 
 @app.command()
@@ -255,7 +274,6 @@ def scorecard(
 ) -> None:
     """Summarize a run as findings and coverage, with no single score. Starts no target."""
     import json
-    import os
     from contextlib import suppress
 
     from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
@@ -265,37 +283,37 @@ def scorecard(
     from falter.scorecard import badge, build_scorecard, sarif
 
     created: list[Path] = []
-    try:
-        result = load_documents(bundle)["result.json"]
-        error = next(Draft202012Validator(result_schema()).iter_errors(result), None)
-        if error is not None:
-            location = ".".join(map(str, error.absolute_path)) or "document root"
-            raise ValueError(f"result.json does not match the v1 result schema at {location}")
-        card = build_scorecard(result)
-        documents = [(output, card)]
-        if badge_file is not None:
-            documents.append((badge_file, badge(card)))
-        if sarif_file is not None:
-            documents.append((sarif_file, sarif(result, sarif_artifact)))
-        payloads = {
-            Path(os.path.realpath(path.parent, strict=True)) / path.name: (
-                json.dumps(document, indent=2, allow_nan=False) + "\n"
-            ).encode("utf-8")
-            for path, document in documents
-        }
-        if len(payloads) != len(documents):
-            raise ValueError("scorecard, badge and SARIF need distinct output paths")
-        for path, payload in payloads.items():
-            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            created.append(path)
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(payload)
-    except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
-        for path in reversed(created):
-            with suppress(OSError):
-                path.unlink()
-        typer.echo(f"Scorecard error: {_shown(exc, multiline=True)}", err=True)
-        raise typer.Exit(2) from exc
+    with _reported("Scorecard", reads_bundle=True):
+        try:
+            result = load_documents(bundle)["result.json"]
+            error = next(Draft202012Validator(result_schema()).iter_errors(result), None)
+            if error is not None:
+                location = ".".join(map(str, error.absolute_path)) or "document root"
+                raise ValueError(f"result.json does not match the v1 result schema at {location}")
+            card = build_scorecard(result)
+            documents = [(output, card)]
+            if badge_file is not None:
+                documents.append((badge_file, badge(card)))
+            if sarif_file is not None:
+                documents.append((sarif_file, sarif(result, sarif_artifact)))
+            payloads = {
+                Path(os.path.realpath(path.parent, strict=True)) / path.name: (
+                    json.dumps(document, indent=2, allow_nan=False) + "\n"
+                ).encode("utf-8")
+                for path, document in documents
+            }
+            if len(payloads) != len(documents):
+                raise ValueError("scorecard, badge and SARIF need distinct output paths")
+            for path, payload in payloads.items():
+                descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                created.append(path)
+                with os.fdopen(descriptor, "wb") as stream:
+                    stream.write(payload)
+        except BaseException:
+            for path in reversed(created):
+                with suppress(OSError):
+                    path.unlink()
+            raise
     typer.echo(f"Scorecard: {output}")
     typer.echo(card["statement"])
 
@@ -312,9 +330,8 @@ def repro(
 ) -> None:
     """Run one finding again. Exit 1 on failure, 0 on pass, 2 without a verdict."""
     from falter.repro import reproduce
-    from falter.sandbox.runtime import SandboxError
 
-    try:
+    with _reported("Repro", reads_bundle=True):
         if not trust_target:
             raise ValueError("review the stored target command, then supply --trust-target")
         outcome = asyncio.run(reproduce(bundle, finding))
@@ -337,17 +354,12 @@ def repro(
             f"Not reproduced: {_shown(outcome['check_id'])} no longer fails ({outcome['outcome']})"
         )
         raise typer.Exit(0)
-    except (ValueError, OSError, KeyError, SandboxError) as exc:
-        typer.echo(f"Repro error: {_shown(exc, multiline=True)}", err=True)
-        raise typer.Exit(2) from exc
-    except KeyboardInterrupt:
-        raise typer.Exit(130) from None
 
 
 @app.command()
 def validate(config: Path, kind: Annotated[str, typer.Option()] = "target") -> None:
     """Validate a versioned target, profile, or corpus JSON file without starting a target."""
-    try:
+    with _reported("Configuration"):
         if kind == "corpus":
             import json
 
@@ -366,9 +378,6 @@ def validate(config: Path, kind: Annotated[str, typer.Option()] = "target") -> N
         else:
             raise ValueError("kind must be target, profile, recipe, setup, or corpus")
         typer.echo(f"Valid {kind} configuration")
-    except (ValueError, OSError) as exc:
-        typer.echo(f"Configuration error: {_shown(exc, multiline=True)}", err=True)
-        raise typer.Exit(2) from exc
 
 
 @app.command()
@@ -379,13 +388,10 @@ def report(
     """Render recorded results as standalone HTML without executing a target."""
     from falter.report import render_report
 
-    try:
+    with _reported("Report", reads_bundle=True):
         destination = output or run / "report.html"
         render_report(run, destination)
         typer.echo(f"Report: {destination}")
-    except (ValueError, OSError) as exc:
-        typer.echo(f"Report error: {_shown(exc, multiline=True)}", err=True)
-        raise typer.Exit(2) from exc
 
 
 @app.command()
@@ -393,15 +399,10 @@ def corpus(manifest: Path, output: Annotated[Path, typer.Option()]) -> None:
     """Run an operator-reviewed local corpus sequentially."""
     from falter.corpus import run_corpus
 
-    try:
+    with _reported("Corpus"):
         result = asyncio.run(run_corpus(manifest, output))
         typer.echo(f"Corpus artifacts: {output}; CI exit: {result['exit_code']}")
         raise typer.Exit(result["exit_code"])
-    except (ValueError, OSError) as exc:
-        typer.echo(f"Corpus error: {_shown(exc, multiline=True)}", err=True)
-        raise typer.Exit(2) from exc
-    except KeyboardInterrupt:
-        raise typer.Exit(130) from None
 
 
 @app.command()
@@ -409,12 +410,9 @@ def schemas(output: Annotated[Path, typer.Option()]) -> None:
     """Export versioned configuration and artifact schemas to a new directory."""
     from falter.schemas import export_schemas
 
-    try:
+    with _reported("Schema export"):
         export_schemas(output)
         typer.echo(f"Schemas: {output}")
-    except (ValueError, OSError) as exc:
-        typer.echo(f"Schema export error: {_shown(exc, multiline=True)}", err=True)
-        raise typer.Exit(2) from exc
 
 
 @app.command()
@@ -429,7 +427,7 @@ def generate(
     """Generate concrete, independently validated examples without invoking tools."""
     from falter.generation import generate_cases
 
-    try:
+    with _reported("Generation"):
         document = read_json(schema, limit=262144)
         bindings = read_json(fixed, limit=262144) if fixed else {}
         if not isinstance(document, dict) or not isinstance(bindings, dict):
@@ -444,11 +442,6 @@ def generate(
         write_json(output, result)
         typer.echo(f"Concrete cases: {output}; incomplete: {result['incomplete']}")
         raise typer.Exit(2 if result["incomplete"] else 0)
-    except (ValueError, OSError) as exc:
-        typer.echo(f"Generation error: {_shown(exc, multiline=True)}", err=True)
-        raise typer.Exit(2) from exc
-    except KeyboardInterrupt:
-        raise typer.Exit(130) from None
 
 
 @app.command()
@@ -470,10 +463,8 @@ def benchmark(
     """Run paired controlled defects and clean controls with explicit coverage."""
     from falter.benchmark import benchmark as run_benchmark
 
-    try:
+    with _reported("Benchmark"):
         if suite == "historical":
-            import os
-
             from falter.historical_benchmark import benchmark_historical
             from falter.historical_benchmark import render_markdown as render_history
 
@@ -490,8 +481,6 @@ def benchmark(
                 f"fixed: clean {miss['clean']}/{miss['runs']}"
             )
         elif suite == "reference":
-            import os
-
             from falter.reference_benchmark import benchmark_reference, render_markdown
 
             if markdown is not None and markdown.exists():
@@ -510,11 +499,6 @@ def benchmark(
             result = asyncio.run(run_benchmark(output, suite=suite))
         typer.echo(f"Benchmark: {output}; CI exit: {result['exit_code']}")
         raise typer.Exit(result["exit_code"])
-    except (ValueError, OSError) as exc:
-        typer.echo(f"Benchmark error: {_shown(exc, multiline=True)}", err=True)
-        raise typer.Exit(2) from exc
-    except KeyboardInterrupt:
-        raise typer.Exit(130) from None
 
 
 @app.command()
@@ -530,16 +514,13 @@ def doctor(
     from falter.doctor import diagnose
     from falter.doctor import reap as reap_containers
 
-    try:
+    with _reported("Doctor"):
         if reap:
             found, removed = reap_containers()
             typer.echo(f"Removed {removed} of {found} leftover container(s)")
             if removed < found:
                 raise ValueError("one or more stopped containers could not be removed")
         findings = diagnose(require_docker=require_docker)
-    except (ValueError, OSError) as exc:
-        typer.echo(f"Doctor error: {_shown(exc, multiline=True)}", err=True)
-        raise typer.Exit(2) from exc
     for item in findings:
         typer.echo(f"{item.status.upper():5} {item.name}: {item.detail}")
     raise typer.Exit(2 if any(item.status == "fail" for item in findings) else 0)

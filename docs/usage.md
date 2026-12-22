@@ -396,8 +396,8 @@ plants a secret in a sibling directory and an outside file, adds a symlink insid
 that leads out, and sends each escape to the tool's first path-like parameter. A leak is the
 secret appearing in any response, or any file changing outside the root; the tool's own
 claim never counts. Every escape that was sent counts, whether or not it was answered. A
-control call inside the root must succeed first, otherwise the result is inconclusive, and so
-it is when what changed after an attempt was not fully recorded. Changes outside the root are
+leak fails the tool by itself. Without one, a control call inside the root must have succeeded,
+otherwise the result is inconclusive, and so it is when what changed after an attempt was not fully recorded. Changes outside the root are
 kept first in each probe's change list, which holds at most 50. These are checks against the
 root you declared, not spec requirements.
 
@@ -537,8 +537,10 @@ fresh fixtures; ephemeral ports are not treated as reusable state.
 Default budgets are 30 seconds for startup/calls, 120 seconds per scenario, ten minutes
 per scan, five seconds for target shutdown, 200 outbound RPCs, 2 MiB per protocol
 message, and 16 MiB captured output. Schema attempts default to one second, 256 KiB,
-and 64 levels; instances are bounded by message size and 64 levels. Schema cleanup
-can add up to 0.4 seconds. Budget exhaustion is incomplete unless a separate declared
+and 64 levels; instances are bounded by message size and 64 levels. A schema
+attempt's limit starts once its worker process is ready; starting the worker may take up to 15
+seconds more on a busy host, which can carry a scan past its deadline by that much, and
+cleanup up to 0.4 seconds. Budget exhaustion is incomplete unless a separate declared
 policy makes it a target requirement. Native CPU, memory, disk, and network isolation
 are not enforced. These are supervised deadlines, not real-time OS guarantees.
 

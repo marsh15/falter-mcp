@@ -10,7 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 from falter import __version__
-from falter.artifacts import command_hashes, write_bundle
+from falter.artifacts import command_hashes, reject_embedded_secrets, write_bundle
 from falter.evaluation import CaseTrace
 from falter.executor import execute_case
 from falter.findings import build_findings
@@ -85,18 +85,7 @@ def assemble_result(
 async def run(target: TargetConfig, profile: Profile | None, output: Path) -> dict[str, Any]:
     if profile and profile.target_identity != target.identity:
         raise ValueError("profile target identity does not match configuration")
-    if profile and (
-        not profile.scenarios
-        or any(
-            not (
-                s.output_only
-                or s.expected_files
-                or s.expected_json_files
-                or s.expected_requests is not None
-            )
-            for s in profile.scenarios
-        )
-    ):
+    if profile and not (profile.scenarios and all(s.has_assertions for s in profile.scenarios)):
         raise ValueError("execution requires scenarios with independent fixture assertions")
     if platform.system() not in {"Linux", "Darwin"}:
         raise ValueError("native execution is supported on Linux and macOS only")
@@ -104,6 +93,7 @@ async def run(target: TargetConfig, profile: Profile | None, output: Path) -> di
     if profile and not set(profile.sensitive_sources).issubset(sources):
         raise ValueError("sensitive sources must be explicitly mapped by the target")
     bindings = {source: os.environ[source] for source in sources if source in os.environ}
+    reject_embedded_secrets(target, profile)  # before any tool is called, not after
     hashes = command_hashes(target)
     deadline = time.monotonic() + target.budgets.scan_seconds
     rpc_used = 0

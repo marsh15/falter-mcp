@@ -75,14 +75,7 @@ async def run_corpus(manifest_path: Path, output: Path) -> dict[str, Any]:
         if profile and profile.target_identity != target.identity:
             raise ValueError(f"target identity mismatch in entry {entry.id}")
         if profile and (
-            not profile.scenarios
-            or any(
-                not s.output_only
-                and not s.expected_files
-                and not s.expected_json_files
-                and s.expected_requests is None
-                for s in profile.scenarios
-            )
+            not profile.scenarios or not all(s.has_assertions for s in profile.scenarios)
         ):
             raise ValueError(f"missing independent assertions in entry {entry.id}")
         prepared.append((entry, target, profile))

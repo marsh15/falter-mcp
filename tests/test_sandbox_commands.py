@@ -242,3 +242,31 @@ def test_docker_helper_output_is_bounded_and_says_when_it_was_cut():
     assert asyncio.run(docker(echo, stdin="from stdin")) == (0, "FROM STDIN")
     slow = [sys.executable, "-c", "import time; time.sleep(30)"]
     assert asyncio.run(docker(slow, timeout=0.5))[0] == 124
+
+
+@pytest.mark.parametrize("starting", [True, False])
+def test_a_container_docker_was_still_creating_is_removed(monkeypatch, starting):
+    from falter.sandbox.runtime import remove_container
+
+    answers = [(1, "Error response from daemon: No such container: falter-x-1"), (0, "falter-x-1")]
+    asked = []
+
+    async def docker(arguments):
+        asked.append(arguments)
+        return answers[len(asked) - 1]
+
+    monkeypatch.setattr("falter.sandbox.runtime.docker", docker)
+    assert asyncio.run(remove_container("falter-x-1", starting=starting))
+    # Once a container has run, a missing one is already removed and needs no second look.
+    assert len(asked) == (2 if starting else 1)
+
+
+def test_a_container_that_never_appears_counts_as_removed(monkeypatch):
+    from falter.sandbox.runtime import remove_container
+
+    async def docker(arguments):
+        return 1, "Error response from daemon: No such container: falter-x-1"
+
+    monkeypatch.setattr("falter.sandbox.runtime.docker", docker)
+    monkeypatch.setattr("falter.sandbox.runtime.CREATION_SETTLE_SECONDS", 0.6)
+    assert asyncio.run(remove_container("falter-x-1", starting=True))

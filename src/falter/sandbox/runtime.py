@@ -11,20 +11,24 @@ import asyncio
 import json
 import os
 import shutil
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from falter.errors import SandboxError as SandboxError
 from falter.errors import TargetError
 from falter.models import TargetConfig
 from falter.sandbox.container import diff_args, inspect_args, remove_args, run_args
 from falter.sandbox.image import UNPRIVILEGED, build_args, dockerfile, image_tag
 from falter.sandbox.recipe import Recipe, Resources, ScanSetup
-from falter.transport import NativeSession
+from falter.transport import NativeSession, finish_despite_cancel
 
 BUILD_SECONDS = 1200
 COMMAND_SECONDS = 60
+# How long an abandoned `docker run` may still take to make its container appear.
+CREATION_SETTLE_SECONDS = 10.0
 MAX_DIFF = 100
 # Build logs come from third-party install scripts and `docker diff` lists whatever the server
 # created, so a helper keeps only this much of the end of its output.
@@ -51,10 +55,6 @@ LAUNCHER_VARIABLES = (
     "XDG_RUNTIME_DIR",
     "TMPDIR",
 )
-
-
-class SandboxError(Exception):
-    """Docker is missing, stopped, or could not build or run what was asked."""
 
 
 async def _tail(stream: asyncio.StreamReader, limit: int) -> tuple[bytes, bool]:
@@ -124,9 +124,23 @@ async def docker(
     return process.returncode or 0, text
 
 
-async def remove_container(name: str) -> bool:
-    code, message = await docker(remove_args(name))
-    return code == 0 or "No such container:" in message
+async def remove_container(name: str, *, starting: bool = False) -> bool:
+    """Remove a container, and say whether it is gone.
+
+    Stopping `docker run` does not stop the daemon from finishing the container it was asked for.
+    So when the start was abandoned (`starting`), a missing container may still be on its way, and
+    is believed to be missing only once it has stayed so for a while.
+    """
+    deadline = time.monotonic() + (CREATION_SETTLE_SECONDS if starting else 0)
+    while True:
+        code, message = await docker(remove_args(name))
+        if code == 0:
+            return True
+        if "No such container:" not in message:
+            return False
+        if time.monotonic() >= deadline:
+            return True
+        await asyncio.sleep(0.5)
 
 
 def meaningful_diff(lines: list[str]) -> list[str]:
@@ -226,7 +240,7 @@ class Sandbox:
         uid, gid = os.getuid(), os.getgid()
         return f"{uid}:{gid}" if uid != 0 else UNPRIVILEGED
 
-    async def finish(self, name: str) -> ContainerReport:
+    async def finish(self, name: str, *, starting: bool = False) -> ContainerReport:
         """Read the container's final state and changes, then remove it whatever happens."""
         report = ContainerReport()
         try:
@@ -242,7 +256,7 @@ class Sandbox:
             if code == 0:
                 report.diff = meaningful_diff(listing.splitlines())
         finally:
-            report.removed = await remove_container(name)
+            report.removed = await remove_container(name, starting=starting)
         return report
 
 
@@ -292,12 +306,14 @@ class ContainerSession(NativeSession):
         try:
             await super().__aenter__()
         except BaseException:
-            await self._finish()
+            await self._finish(starting=True)
             raise
         return self
 
-    async def _finish(self) -> None:
-        self.report = await self._sandbox.finish(self.container)
+    async def _finish(self, *, starting: bool = False) -> None:
+        self.report = await finish_despite_cancel(
+            self._sandbox.finish(self.container, starting=starting)
+        )
         if not self.report.removed:
             raise TargetError(f"could not remove sandbox container {self.container}")
 

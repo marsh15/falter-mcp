@@ -181,6 +181,11 @@ async def execute_case(
                                 trace.gate = preflight.model_dump(mode="json")
                                 break
                             prepared.append((call, tool, arguments))
+                            # Recorded before anything is sent, so a call that stops the case
+                            # still shows what it was given.
+                            trace.calls.append(
+                                {"id": call.id, "tool": call.tool, "arguments": arguments}
+                            )
                         else:
                             for call, tool, arguments in prepared:
                                 response = (
@@ -195,10 +200,6 @@ async def execute_case(
                                 trace.responses.append({"call": call.id, "response": response})
                                 if response.get("isError", False):
                                     break
-                        trace.calls = [
-                            {"id": call.id, "tool": call.tool, "arguments": arguments}
-                            for call, _, arguments in prepared
-                        ]
                 session_completed = trace.session_completed = True
                 trace.wire_results = session.wire_results
                 if isinstance(session, NativeSession):
@@ -250,12 +251,12 @@ async def execute_case(
                         required=scenario.required,
                     )
                 )
+            captured = session.evidence  # Built and redacted afresh on every access.
             rpc_used += session.rpc_calls
             capture_used += sum(
-                session.evidence.get(key, 0)
-                for key in ("stdout_bytes", "stderr_bytes", "http_bytes")
+                captured.get(key, 0) for key in ("stdout_bytes", "stderr_bytes", "http_bytes")
             )
-            evidence.append({"scenario": scenario.id if scenario else None, **session.evidence})
+            evidence.append({"scenario": scenario.id if scenario else None, **captured})
     return CaseResult(
         results,
         evidence,

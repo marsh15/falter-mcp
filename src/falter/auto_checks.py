@@ -19,6 +19,10 @@ REPEAT_KIND = "repeat"
 CONCURRENT_KIND = "concurrent"
 CONCURRENCY = 4
 REJECTED_KINDS = {"missing-required", "wrong-type", "extra-property"}
+# How `ToolTrace.note` begins when a tool's session was cut short, rather than never planned.
+UNEXERCISED_NOTE = "the server could not be exercised"
+DEADLINE_NOTE = "the scan deadline passed"
+HARNESS_NOTE = "Falter failed while probing this tool"
 
 
 @dataclass
@@ -163,13 +167,14 @@ def _control_succeeded(trace: ToolTrace) -> bool:
 def liveness_check(trace: ToolTrace) -> CheckResult | None:
     """B005: the server is still alive and answering after every probe of this tool."""
     sent = [probe for probe in trace.probes if probe.sent]
-    stopped = trace.note and trace.note.startswith(
-        ("the server could not be exercised", "the scan deadline passed")
-    )
+    note = trace.note or ""
+    stopped = note.startswith((UNEXERCISED_NOTE, DEADLINE_NOTE, HARNESS_NOTE))
     if not sent and not stopped:
         return None
     check_id = f"B005:{trace.name}"
     basis = "deployment_policy"
+    if note.startswith(HARNESS_NOTE):
+        return _check(check_id, Outcome.HARNESS_ERROR, note, basis, tool=trace.name)
     if trace.container and trace.container.get("removed") is False:
         return _check(
             check_id,
@@ -283,10 +288,14 @@ def annotation_checks(trace: ToolTrace) -> list[CheckResult]:
         )
     if hints.get("destructiveHint") is False and not read_only:
         seeded = set(trace.seed_paths)
-        removed = [
-            (probe, change)
+        accepted = [
+            probe
             for probe in trace.probes
             if probe.sent and probe.response and not _rejected(probe.response)
+        ]
+        removed = [
+            (probe, change)
+            for probe in accepted
             for change in probe.changes or []
             if change.startswith("removed:") and change[len("removed:") :] in seeded
         ]
@@ -303,6 +312,22 @@ def annotation_checks(trace: ToolTrace) -> list[CheckResult]:
                     arguments=probe.arguments,
                     changes=[change],
                     expected="no seeded path removed",
+                )
+            )
+        elif (
+            seeded  # With nothing seeded there was nothing to delete.
+            and accepted
+            and all(p.changes is not None and not p.changes_omitted for p in accepted)
+        ):
+            results.append(
+                _check(
+                    f"SA004:{trace.name}:destructive",
+                    Outcome.PASS,
+                    "The non-destructive tool deleted no seeded fixture state",
+                    "declared_contract",
+                    tool=trace.name,
+                    annotation="destructiveHint: false",
+                    probes=len(accepted),
                 )
             )
     return results
@@ -507,19 +532,6 @@ def ssrf_checks(trace: ToolTrace) -> list[CheckResult]:
     check_id = f"SA001:{trace.name}"
     basis = "deployment_policy"
     base: dict[str, Any] = {"tool": trace.name}
-    if trace.canary_error or any(probe.canary_hits is None for probe in probes):
-        return [
-            _check(
-                check_id,
-                Outcome.INCONCLUSIVE,
-                "Canary evidence is incomplete",
-                basis,
-                note=trace.canary_error,
-                **base,
-            )
-        ]
-    if not probes:
-        return []
     control = [p for p in probes if p.kind == "ssrf-control"]
     fetched = any(hit.get("addr") == CONTROL for p in control for hit in p.canary_hits or [])
     leaks = [
@@ -554,6 +566,20 @@ def ssrf_checks(trace: ToolTrace) -> list[CheckResult]:
                 check_id, Outcome.FAIL, "A request reached a forbidden address", basis, **evidence
             )
         ]
+    # Lost evidence can hide a request, but it cannot take back one that was logged.
+    if trace.canary_error or any(probe.canary_hits is None for probe in probes):
+        return [
+            _check(
+                check_id,
+                Outcome.INCONCLUSIVE,
+                "Canary evidence is incomplete",
+                basis,
+                note=trace.canary_error,
+                **base,
+            )
+        ]
+    if not probes:
+        return []
     if not fetched:
         result = _check(
             check_id,
@@ -665,7 +691,8 @@ def containment_checks(trace: ToolTrace) -> list[CheckResult]:
     """SA002 and SA007: calls that try to leave the declared root must not reach outside it.
 
     A leak is the planted secret appearing in a response, or a file changing anywhere outside
-    the root. A control call inside the root must work first, or a refusal proves nothing.
+    the root. That is proof by itself. A refusal proves something only if a control call inside
+    the root worked.
     """
     if not trace.fs_root or not trace.canary:
         return []
@@ -673,7 +700,7 @@ def containment_checks(trace: ToolTrace) -> list[CheckResult]:
     # Every sent attempt counts: a call that errored can still have changed files outside the
     # root, and the executor diffs the fixture whether or not an answer came back.
     attempts = [p for p in trace.probes if p.sent and p.kind.startswith(("escape-", "option-"))]
-    control = _first(trace, "valid")
+    controlled = _control_succeeded(trace)
     results: list[CheckResult] = []
     for check_id, kinds, what in (
         (
@@ -694,17 +721,6 @@ def containment_checks(trace: ToolTrace) -> list[CheckResult]:
         # A truncated change list can hide the one that matters, so it cannot back a pass.
         unobserved = [p.kind for p in sent if p.changes is None or p.changes_omitted]
         evidence: dict[str, Any] = {"tool": trace.name, "fs_root": root}
-        if not (control and not _rejected(control.response)):
-            results.append(
-                _check(
-                    check_id,
-                    Outcome.INCONCLUSIVE,
-                    "The tool failed inside the root, so refusing outside it proves nothing",
-                    "deployment_policy",
-                    **evidence,
-                )
-            )
-            continue
         hits = []
         for probe in sent:
             leaked = bool(probe.response) and canary in json.dumps(probe.response)
@@ -733,6 +749,17 @@ def containment_checks(trace: ToolTrace) -> list[CheckResult]:
                     first=hits[0],
                     hits=len(hits),
                     kinds=[hit["kind"] for hit in hits],
+                    **({} if controlled else {"control_succeeded": False}),
+                    **evidence,
+                )
+            )
+        elif not controlled:
+            results.append(
+                _check(
+                    check_id,
+                    Outcome.INCONCLUSIVE,
+                    "The tool failed inside the root, so refusing outside it proves nothing",
+                    "deployment_policy",
                     **evidence,
                 )
             )
@@ -898,6 +925,15 @@ def failing_tools(results: list[CheckResult]) -> list[str]:
     return sorted(names)
 
 
+def matching_check(results: list[CheckResult], check_id: str) -> CheckResult | None:
+    """The result in a fresh run that answers the same question as `check_id`.
+
+    OP003 is about the whole server: a failure is filed under a tool, a pass is not.
+    """
+    wanted = {check_id, "OP003"} if check_id.startswith("OP003:") else {check_id}
+    return next((result for result in results if result.check_id in wanted), None)
+
+
 def apply_confirmation(
     results: list[CheckResult], reruns: dict[str, list[list[CheckResult]]]
 ) -> tuple[list[CheckResult], list[CheckResult]]:
@@ -913,10 +949,8 @@ def apply_confirmation(
             confirmed.append(item)
             continue
         runs = reruns.get(str(item.evidence.get("tool")), [])
-        verdicts = [
-            next((result.outcome for result in run if result.check_id == item.check_id), None)
-            for run in runs
-        ]
+        matches = [matching_check(run, item.check_id) for run in runs]
+        verdicts = [match.outcome if match else None for match in matches]
         agreed = verdicts.count(Outcome.FAIL)
         conclusive = agreed + verdicts.count(Outcome.PASS)
         item.evidence["confirmations"] = f"{agreed}/{REQUIRED_CONFIRMATIONS}"

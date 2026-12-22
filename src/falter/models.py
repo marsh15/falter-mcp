@@ -328,6 +328,16 @@ class Scenario(Contract):
             )
         return self
 
+    @property
+    def has_assertions(self) -> bool:
+        """Whether something independent of the tool's own reply can decide this scenario."""
+        return bool(
+            self.output_only
+            or self.expected_files
+            or self.expected_json_files
+            or self.expected_requests is not None
+        )
+
     def planned_calls(self) -> list[ScenarioCall]:
         return [
             ScenarioCall(
