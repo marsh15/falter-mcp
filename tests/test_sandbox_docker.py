@@ -152,8 +152,12 @@ def test_a_container_killed_by_its_memory_limit_is_blamed_on_the_sandbox_not_the
     )
     check = next(c for c in result["checks"] if c["check_id"] == "B005:write_note")
     assert check["outcome"] == "inconclusive"
-    assert "sandbox ended the call" in check["message"]
-    assert check["evidence"]["container"]["oom_killed"] is True
+    # Docker sometimes never sets OOMKilled for a memory-limit kill, so either account is right.
+    assert check["evidence"]["harness"] in (
+        "the container hit its memory limit",
+        "the container was killed with SIGKILL and Docker did not report why",
+    )
+    assert check["evidence"]["container"]["exit_code"] == 137
     assert result["findings"] == [] and result["exit_code"] == 2
     assert leftovers(sandbox) == ""
 
