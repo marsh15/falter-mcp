@@ -1,9 +1,11 @@
 import multiprocessing
+from contextlib import contextmanager
 
 import pytest
 
 from falter.models import Outcome
 from falter.schema import DIALECT, inspect_schema, validate_instance
+from falter.worker import disposable_worker
 
 
 @pytest.mark.parametrize(
@@ -61,7 +63,7 @@ def test_budgets_are_inconclusive():
 
 def test_timeout_cleans_up_worker():
     before = {child.pid for child in multiprocessing.active_children()}
-    assert inspect_schema({"type": "object"}, timeout_seconds=0.001).outcome == Outcome.INCONCLUSIVE
+    assert inspect_schema({"type": "object"}, timeout_seconds=1e-6).outcome == Outcome.INCONCLUSIVE
     assert {child.pid for child in multiprocessing.active_children()} == before
 
 
@@ -120,7 +122,7 @@ def test_instance_limits_and_worker_cleanup():
 def test_late_worker_result_is_not_accepted(monkeypatch):
     import falter.schema as schema_module
 
-    times = iter([100.0, 100.0, 100.0, 102.0])
+    times = iter([100.0, 102.0])
     monkeypatch.setattr(schema_module, "monotonic", lambda: next(times))
     result = schema_module.validate_instance({"type": "integer"}, 1, timeout_seconds=1)
     assert result.outcome == Outcome.INCONCLUSIVE
@@ -187,3 +189,28 @@ def test_a_supplied_resource_must_use_the_same_dialect_as_the_schema():
     assert inspect_schema(schema, resources={uri: same}, timeout_seconds=5).outcome == Outcome.PASS
     mixed = inspect_schema(schema, resources={uri: other}, timeout_seconds=5)
     assert mixed.outcome == Outcome.UNSUPPORTED
+
+
+def test_a_slow_start_is_not_charged_to_the_schema(monkeypatch):
+    """On a loaded host, starting Python can take longer than the whole validation limit."""
+    import falter.schema as schema_module
+
+    clock = [100.0]
+
+    @contextmanager
+    def slow_to_start(target, args):
+        with disposable_worker(target, args) as receiver:
+            clock[0] += 10
+            yield receiver
+
+    monkeypatch.setattr(schema_module, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(schema_module, "disposable_worker", slow_to_start)
+    assert schema_module.inspect_schema({}, timeout_seconds=5).outcome == Outcome.PASS
+
+
+def test_a_worker_that_never_starts_is_inconclusive_and_stopped(monkeypatch):
+    monkeypatch.setattr("falter.worker.STARTUP_SECONDS", 0)
+    before = {child.pid for child in multiprocessing.active_children()}
+    result = inspect_schema({"type": "object"}, timeout_seconds=5)
+    assert result.outcome == Outcome.INCONCLUSIVE and "did not start" in result.message
+    assert {child.pid for child in multiprocessing.active_children()} == before
