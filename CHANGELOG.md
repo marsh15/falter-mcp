@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 · 2026-12-22
 
 - **B005** no longer blames a sandboxed server that was killed with SIGKILL when Docker omits
   the memory-limit flag. The result is inconclusive because the cause is unknown.
