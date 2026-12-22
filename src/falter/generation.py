@@ -1,10 +1,11 @@
 """Offline, bounded generation of concrete tool-argument examples."""
 
 import json
-import multiprocessing
 import time
 from multiprocessing.connection import Connection
 from typing import Any
+
+from falter.worker import disposable_worker, ready
 
 MAX_CASE_BYTES = 2 * 1024 * 1024
 MAX_RESULT_BYTES = 16 * 1024 * 1024
@@ -97,6 +98,7 @@ def _worker(
     from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
     from referencing import Registry
 
+    ready(connection)
     try:
         Draft202012Validator.check_schema(schema)
         validator = Draft202012Validator(schema, registry=Registry())
@@ -206,7 +208,6 @@ def generate_cases(
     max_depth: int = 64,
 ) -> dict[str, Any]:
     """Generate reproducible, independently checked cases without contacting a target."""
-    started = time.monotonic()
     result: dict[str, Any] = {
         "schema_version": "1",
         "generator": "hypothesis-jsonschema",
@@ -231,38 +232,23 @@ def generate_cases(
     result["unsupported"] = _unsupported(schema, max_depth)
     if result["unsupported"]:
         return result
-    remaining = timeout_seconds - (time.monotonic() - started)
-    if remaining <= 0:
+    if timeout_seconds <= 0:
         result["unsupported"] = ["generation deadline exceeded"]
         return result
-    ctx = multiprocessing.get_context("spawn")
-    receiver, sender = ctx.Pipe(duplex=False)
-    process = ctx.Process(
-        target=_worker, args=(schema, valid_count, invalid_count, seed, fixed, sender)
-    )
-    try:
-        process.start()
-        sender.close()
-        remaining = max(0, timeout_seconds - (time.monotonic() - started))
-        if receiver.poll(remaining):
-            try:
-                payload = receiver.recv_bytes(MAX_RESULT_BYTES)
-                if time.monotonic() - started >= timeout_seconds:
-                    result["unsupported"] = ["generation deadline exceeded"]
-                else:
-                    result.update(json.loads(payload))
-            except (EOFError, OSError, ValueError):
-                result["unsupported"] = ["generation worker exited unexpectedly"]
-        else:
+    with disposable_worker(_worker, (schema, valid_count, invalid_count, seed, fixed)) as receiver:
+        if receiver is None:
+            result["unsupported"] = ["generation worker did not start in time"]
+            return result
+        deadline = time.monotonic() + timeout_seconds
+        if not receiver.poll(timeout_seconds):
             result["unsupported"] = ["generation deadline exceeded"]
-    finally:
-        sender.close()
-        receiver.close()
-        if process.pid is not None:
-            if process.is_alive():
-                process.terminate()
-                process.join(0.2)
-            if process.is_alive():
-                process.kill()
-            process.join(0.2)
+            return result
+        try:
+            payload = receiver.recv_bytes(MAX_RESULT_BYTES)
+            if time.monotonic() >= deadline:
+                result["unsupported"] = ["generation deadline exceeded"]
+            else:
+                result.update(json.loads(payload))
+        except (EOFError, OSError, ValueError):
+            result["unsupported"] = ["generation worker exited unexpectedly"]
     return result

@@ -1,13 +1,13 @@
 """Bounded offline inspection of advertised JSON Schema 2020-12 documents."""
 
 import json
-import multiprocessing
 from multiprocessing.connection import Connection
 from time import monotonic
 from typing import Any
 from urllib.parse import urljoin
 
 from falter.models import CheckResult, Outcome, validate_schema_resource_ids
+from falter.worker import disposable_worker, ready
 
 DIALECT = "https://json-schema.org/draft/2020-12/schema"
 # Dialects Falter can validate, as (jsonschema validator class, referencing specification).
@@ -31,11 +31,11 @@ def dialect_key(value: Any) -> str | None:
 
 def _worker(
     schema: dict[str, Any],
-    connection: Connection,
     validate: bool,
     instance: Any,
     resources: dict[str, dict[str, Any] | bool],
-    dialect: str = DIALECT,
+    dialect: str,
+    connection: Connection,
 ) -> None:
     """Validate in a disposable process; the registry has no network retriever."""
     import jsonschema  # type: ignore[import-untyped]
@@ -47,6 +47,7 @@ def _worker(
     validator_name, specification_name = _DIALECTS[dialect]
     Draft202012Validator = getattr(jsonschema, validator_name)  # noqa: N806
     DRAFT202012 = getattr(referencing_dialects, specification_name)  # noqa: N806
+    ready(connection)
 
     try:
         try:
@@ -190,7 +191,6 @@ def _run(
     max_instance_bytes: int,
     resources: dict[str, dict[str, Any] | bool] | None,
 ) -> CheckResult:
-    deadline = monotonic() + timeout_seconds
     dialect = schema.get("$schema", DIALECT)
 
     def result(outcome: Outcome, message: str, phase: str) -> CheckResult:
@@ -231,36 +231,22 @@ def _run(
         problem = _check_size(instance, max_instance_bytes, 64, "Instance")
         if problem:
             return result(Outcome.INCONCLUSIVE, problem, "instance")
-    if monotonic() >= deadline:
-        return result(Outcome.INCONCLUSIVE, "Schema inspection deadline exceeded", "schema")
-    context = multiprocessing.get_context("spawn")
-    receiver, sender = context.Pipe(duplex=False)
-    process = context.Process(
-        target=_worker, args=(schema, sender, validate, instance, resources, chosen)
-    )
-    try:
-        process.start()
-        sender.close()
-        remaining = max(0.0, deadline - monotonic())
-        if remaining > 0 and receiver.poll(remaining) and monotonic() < deadline:
-            try:
-                outcome, message, phase = receiver.recv()
-            except EOFError:
-                return result(Outcome.INCONCLUSIVE, "Schema worker exited unexpectedly", "schema")
-            if monotonic() >= deadline:
-                return result(Outcome.INCONCLUSIVE, "Schema inspection deadline exceeded", "schema")
-            return result(Outcome(outcome), message, phase)
-        return result(Outcome.INCONCLUSIVE, "Schema inspection deadline exceeded", "schema")
-    finally:
-        sender.close()
-        receiver.close()
-        if process.pid is not None:
-            if process.is_alive():
-                process.terminate()
-                process.join(0.2)
-            if process.is_alive():
-                process.kill()
-            process.join(0.2)
+    late = result(Outcome.INCONCLUSIVE, "Schema inspection deadline exceeded", "schema")
+    if timeout_seconds <= 0:
+        return late
+    with disposable_worker(_worker, (schema, validate, instance, resources, chosen)) as receiver:
+        if receiver is None:
+            return result(Outcome.INCONCLUSIVE, "Schema worker did not start in time", "schema")
+        deadline = monotonic() + timeout_seconds
+        if not receiver.poll(timeout_seconds):
+            return late
+        try:
+            outcome, message, phase = receiver.recv()
+        except EOFError:
+            return result(Outcome.INCONCLUSIVE, "Schema worker exited unexpectedly", "schema")
+        if monotonic() >= deadline:
+            return late
+        return result(Outcome(outcome), message, phase)
 
 
 def inspect_schema(
