@@ -12,8 +12,13 @@ from typing import Any
 from falter import __version__
 from falter.registry import CHECKS, spec_for
 
-_VERDICT = {"pass": "passed", "fail": "failed"}
-_INCOMPLETE = {"blocked", "inconclusive", "harness_error", "unsupported"}
+# Every other outcome means the check reached no verdict and counts as incomplete.
+_BUCKETS = {
+    "pass": "passed",
+    "fail": "failed",
+    "advisory": "advisory",
+    "not_applicable": "not_applicable",
+}
 _LEVEL = {"high": "error", "medium": "warning", "low": "note"}
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 
@@ -33,16 +38,7 @@ def build_scorecard(result: dict[str, Any]) -> dict[str, Any]:
     totals: Counter[str] = Counter()
     for check in result["checks"]:
         outcome = check["outcome"]
-        if outcome == "advisory":
-            bucket = "advisory"
-        elif outcome == "not_applicable":
-            bucket = "not_applicable"
-        elif outcome in _VERDICT:
-            bucket = _VERDICT[outcome]
-        elif outcome in _INCOMPLETE:
-            bucket = "incomplete"
-        else:
-            bucket = "incomplete"
+        bucket = _BUCKETS.get(outcome, "incomplete")
         families.setdefault(_family(check["check_id"]), Counter())[bucket] += 1
         totals[bucket] += 1
     findings = result.get("findings", [])

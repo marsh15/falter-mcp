@@ -9,19 +9,23 @@ import platform
 import re
 import secrets
 import time
+from contextlib import AsyncExitStack
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from falter.artifacts import command_hashes, write_bundle
+from falter.artifacts import command_hashes, reject_embedded_secrets, write_bundle
 from falter.auto_checks import (
     CONCURRENCY,
     CONCURRENT_KIND,
     CONFIRMABLE,
+    DEADLINE_NOTE,
+    HARNESS_NOTE,
     REJECTED_KINDS,
     REPEAT_KIND,
     REQUIRED_CONFIRMATIONS,
+    UNEXERCISED_NOTE,
     ProbeRecord,
     ToolTrace,
     apply_confirmation,
@@ -56,7 +60,6 @@ CHECK_SCOPE = ["P001/P002", "SC001", "SC002", "SC003", "B005"]
 
 MAX_RECORDED_CHANGES = 50
 SIGKILL_EXIT = 137  # 128 + 9, as `docker run` reports it
-DEADLINE_NOTE = "the scan deadline passed before this tool"
 
 
 def _bounded_changes(changes: list[str], fs_root: str | None) -> tuple[list[str], int]:
@@ -357,7 +360,10 @@ async def _run_session(
         except (TargetError, TimeoutError, OSError, ValueError) as exc:
             if isinstance(exc, CanaryEvidenceError):
                 trace.canary_error = str(exc)
-            note = f"the server could not be exercised: {type(exc).__name__}: {exc}"
+            note = f"{UNEXERCISED_NOTE}: {type(exc).__name__}: {exc}"
+        except Exception as exc:
+            # One tool's session must not take the rest of the scan's evidence with it.
+            note = f"{HARNESS_NOTE}: {type(exc).__name__}: {exc}"
         if isinstance(session, ContainerSession) and session.report is not None:
             trace.container = session.report.as_dict()
             for record in records:
@@ -368,15 +374,10 @@ async def _run_session(
                 {"source": source, "channel": channel}
                 for source, channel in sorted(_planted(session) - seen)
             ]
+            captured = session.evidence  # Built and redacted afresh on every access.
             used_rpc = session.rpc_calls
-            used_capture = sum(
-                session.evidence.get(key, 0)
-                for key in ("stdout_bytes", "stderr_bytes", "http_bytes")
-            )
-            evidence = {
-                "tool": name,
-                **{k: v for k, v in session.evidence.items() if k != "messages"},
-            }
+            used_capture = captured["stdout_bytes"] + captured["stderr_bytes"]
+            evidence = {"tool": name, **{k: v for k, v in captured.items() if k != "messages"}}
     return note, used_rpc, used_capture, derived, evidence
 
 
@@ -398,6 +399,9 @@ async def _probe_tool(
         records, note = await _plan(tool, target, hints, deadline, setup.fs_root, token)
     except TimeoutError:
         records, note = [], DEADLINE_NOTE
+    except (TypeError, AttributeError, KeyError, ArithmeticError) as exc:
+        # The schema is the server's own data and need not be a valid one; SC001 judges it.
+        records, note = [], f"the input schema is malformed: {type(exc).__name__}: {exc}"
     trace = ToolTrace(
         name=tool["name"],
         tool=tool,
@@ -502,8 +506,9 @@ async def run_auto(
     recipe: Recipe | None = None,
 ) -> dict[str, Any]:
     """Probe a server. A sandbox is what authorizes calls; without one, native needs consent."""
-    beacons: list[Canary] = []
-    try:
+    # The canary container is removed whatever happened, including a failed scan, and only after
+    # the bundle is written, so a failed removal cannot cost the evidence.
+    async with AsyncExitStack() as cleanup:
         return await _run_auto(
             target,
             output,
@@ -511,12 +516,8 @@ async def run_auto(
             setup=setup,
             sandbox=sandbox,
             recipe=recipe,
-            beacons=beacons,
+            cleanup=cleanup,
         )
-    finally:
-        # The canary container is removed whatever happened, including a failed scan.
-        for beacon in beacons:
-            await beacon.stop()
 
 
 async def _run_auto(
@@ -527,7 +528,7 @@ async def _run_auto(
     setup: ScanSetup | None,
     sandbox: Sandbox | None,
     recipe: Recipe | None,
-    beacons: list[Canary],
+    cleanup: AsyncExitStack[bool | None],
 ) -> dict[str, Any]:
     if target.execution != "native" or target.transport != "stdio":
         raise ValueError("the automatic tier runs stdio servers only")
@@ -536,6 +537,7 @@ async def _run_auto(
     if platform.system() not in {"Linux", "Darwin"}:
         raise ValueError("this host is not supported: Linux and macOS only")
     setup = setup or ScanSetup(schema_version="1")
+    reject_embedded_secrets(target, setup)  # before any tool is called, not after
     given = dict(setup.seed_hints)
     FileFixture(setup.seed.files, setup.seed.symlinks)  # reject unsafe seeds before anything starts
     canary = f"falter-canary-{secrets.token_hex(8)}" if setup.fs_root else None
@@ -563,7 +565,7 @@ async def _run_auto(
     ):
         # Some tool takes a URL, so outbound requests can be tested: start the canary network.
         beacon = await Canary.start(sandbox.scan_id)
-        beacons.append(beacon)
+        cleanup.push_async_callback(beacon.stop)
     # Listing and search tools first: their results can supply identifiers for later tools.
     ordered = sorted(tools, key=lambda tool: not tool["name"].lower().startswith(LISTING_PREFIXES))
     chained: dict[str, Any] = {}
@@ -606,34 +608,14 @@ async def _run_auto(
     )
     confirmed.extend(rerun_cleanup_checks(reruns))
     stability = listing_stability(traces, listing_hash(inspection.trace.tools))
-    if beacon is not None:
-        beacons.remove(beacon)
-        await beacon.stop()
     results: list[CheckResult] = [
         *inspection.checks,
         *confirmed,
         *([stability] if stability else []),
     ]
+    # Every family that produced a result belongs in the scope, so derive it from the results.
     present = {c.check_id.split(":", 1)[0] for c in results}
-    scope = [
-        *CHECK_SCOPE,
-        *(
-            name
-            for name in (
-                "B004",
-                "OP001",
-                "SA002",
-                "SA003",
-                "SA004",
-                "SA007",
-                "P003",
-                "P004",
-                "P005",
-                "P006",
-            )
-            if name in present
-        ),
-    ]
+    scope = [*CHECK_SCOPE, *sorted(present - set(CHECK_SCOPE))]
     result = assemble_result(
         target=target,
         profile=None,

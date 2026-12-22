@@ -171,3 +171,13 @@ def test_these_verdicts_can_be_judged_again_offline(tmp_path, mode):
     *_, bundle = run_mode(tmp_path, mode)
     again = asyncio.run(reevaluate(bundle))
     assert again["identical"], again["differences"]
+
+
+def test_hostile_raw_results_cannot_break_the_wire_checks():
+    from falter.wire import name_problems, protocol_checks, summarize_results
+
+    huge = '{"result": {"tools": [], "resultType": "complete", "ttlMs": 1' + "0" * 400
+    huge += ', "cacheScope": "public"}}'
+    results = protocol_checks("2026-07-28", summarize_results([huge, "[" * 200_000]))
+    assert [(c.check_id, c.outcome.value) for c in results] == [("P003", "pass"), ("P004", "pass")]
+    assert name_problems([{"name": "tool\n"}]) == {"tool\n": ["length or characters"]}

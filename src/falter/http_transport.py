@@ -256,7 +256,7 @@ class HttpSession:
         for candidate in self._wire_messages(success_only=False):
             try:
                 message = json.loads(candidate)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
                 continue

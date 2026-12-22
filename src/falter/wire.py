@@ -48,7 +48,7 @@ def summarize_results(messages: Iterable[str]) -> list[dict[str, Any]]:
     for raw in messages:
         try:
             document = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         result = document.get("result") if isinstance(document, dict) else None
         if not isinstance(result, dict):
@@ -79,12 +79,10 @@ def _check(check_id: str, passed: bool, message: str, **evidence: Any) -> CheckR
 
 
 def _valid_ttl(value: Any) -> bool:
-    return (
-        isinstance(value, int | float)
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-        and value >= 0
-    )
+    if isinstance(value, float):
+        return math.isfinite(value) and value >= 0
+    # An integer is always finite, and one too large for a float cannot be passed to isfinite.
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def protocol_checks(
@@ -209,7 +207,7 @@ def name_problems(tools: list[dict[str, Any]]) -> dict[str, list[str]]:
     for tool in tools:
         name = tool.get("name")
         issues = []
-        if not isinstance(name, str) or not _NAME.match(name):
+        if not isinstance(name, str) or not _NAME.fullmatch(name):
             issues.append("length or characters")
         if isinstance(name, str) and name in seen:
             issues.append("duplicate")

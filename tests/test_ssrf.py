@@ -152,3 +152,9 @@ def test_a_pass_names_the_forbidden_probes_that_were_never_sent():
     unsent = ProbeRecord("ssrf-metadata", "r", {"url": "u"}, "established", sent=False, token="T")
     [check] = ssrf_checks(trace(CONTROL_OK, probe("ssrf-loopback", []), unsent))
     assert check.outcome == Outcome.PASS and check.evidence["untried"] == ["ssrf-metadata"]
+
+
+def test_evidence_lost_later_does_not_excuse_a_request_already_logged():
+    leaky = probe("ssrf-loopback", [hit(LOOPBACK, "/lo-T")])
+    [check] = ssrf_checks(trace(CONTROL_OK, leaky, probe("ssrf-redirect", None)))
+    assert check.outcome == Outcome.FAIL

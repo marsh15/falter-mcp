@@ -189,7 +189,7 @@ def test_only_the_canary_log_file_is_shared_and_its_directory_stays_private(monk
         return None
 
     monkeypatch.setattr(canary_module, "docker", docker)
-    monkeypatch.setattr(canary_module, "remove_container", lambda name: _true())
+    monkeypatch.setattr(canary_module, "remove_container", lambda name, **_: _true())
     monkeypatch.setattr(canary_module, "ensure_image", image)
     monkeypatch.setattr(canary_module, "check_addresses", lambda: None)
     monkeypatch.setattr(canary_module.Canary, "_wait_until_ready", ready)

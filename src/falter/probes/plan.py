@@ -65,6 +65,8 @@ def qualified_hints(tool: dict[str, Any], hints: dict[str, Any]) -> dict[str, An
     """
     schema = tool.get("inputSchema")
     properties = schema.get("properties") if isinstance(schema, dict) else None
+    if not isinstance(properties, dict):
+        properties = None
     prefix = f"{tool.get('name')}."
     chosen: dict[str, Any] = {}
     for key, value in hints.items():

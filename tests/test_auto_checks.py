@@ -335,7 +335,9 @@ def test_a_non_destructive_tool_may_not_remove_seeded_paths():
     tool = tool_with(destructiveHint=False)
     bad = annotation_checks(annotated(tool, removes_seed, seed=["keep.txt"]))
     assert ids(bad) == {"SA004:t:destructive": Outcome.FAIL}
-    assert annotation_checks(annotated(tool, removes_own, seed=["keep.txt"])) == []
+    assert ids(annotation_checks(annotated(tool, removes_own, seed=["keep.txt"]))) == {
+        "SA004:t:destructive": Outcome.PASS
+    }
     assert (
         annotation_checks(
             annotated(tool_with(destructiveHint=True), removes_seed, seed=["keep.txt"])
@@ -722,3 +724,28 @@ def test_a_call_the_server_survived_is_never_blamed_on_the_sandbox():
     report = ContainerReport(oom_killed=True, exit_code=137)
     assert _sandbox_stop(report, probe(responsive=True)) is None
     assert _sandbox_stop(report, probe(sent=False, responsive=None)) is None
+
+
+def test_a_leak_is_proof_even_when_the_call_inside_the_root_failed():
+    from falter.auto_checks import containment_checks
+
+    leaked = escape("escape-dotdot", {"content": [{"type": "text", "text": "falter-canary-1"}]})
+    [check] = containment_checks(contained(probe(response=REFUSED), leaked))
+    assert check.outcome == Outcome.FAIL and check.evidence["control_succeeded"] is False
+
+
+def test_a_non_destructive_tool_that_removes_nothing_gets_a_verdict():
+    from falter.auto_checks import annotation_checks
+
+    def judged(seed=("a.txt",), **changes):
+        item = trace(probe(response=OK, **changes))
+        item.tool = {"name": "t", "annotations": {"destructiveHint": False}}
+        item.seed_paths = list(seed)
+        return ids(annotation_checks(item))
+
+    assert judged(changes=[]) == {"SA004:t:destructive": Outcome.PASS}
+    assert judged(changes=["removed:a.txt"]) == {"SA004:t:destructive": Outcome.FAIL}
+    # A cut or missing change list could hide a removal, so it backs no pass.
+    assert judged(changes=[], changes_omitted=1) == {}
+    assert judged(changes=None) == {}
+    assert judged(changes=[], seed=()) == {}

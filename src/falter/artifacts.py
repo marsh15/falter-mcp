@@ -169,12 +169,22 @@ def secret_values(target: TargetConfig) -> list[str]:
     ]
 
 
+def reject_embedded_secrets(target: TargetConfig, *configuration: Any) -> None:
+    """Refuse literal credentials in operator-authored configuration.
+
+    Redacting them would save a reproduction that cannot actually replay.
+    """
+    secrets = secret_values(target)
+    if secrets and any(_config_contains_secret(item, secrets) for item in (target, *configuration)):
+        raise ValueError("configuration contains an environment secret; use variable references")
+
+
 def controller_identity() -> dict[str, Any]:
     """Identify evaluator source and pinned runtime versions, including development builds."""
     root = Path(__file__).parent
     identity = hashlib.sha256()
-    for source in sorted(root.glob("*.py")):
-        identity.update(source.name.encode())
+    for source in sorted(root.rglob("*.py")):
+        identity.update(source.relative_to(root).as_posix().encode())
         identity.update(b"\0")
         identity.update(source.read_bytes())
     return {
@@ -216,12 +226,7 @@ def write_bundle(
         "command_hashes": hashes,
         **(replay_extra or {}),
     }
-    # Literal credentials in operator-authored profiles/arguments are unsupported.
-    # Reject instead of saving a redacted reproduction that cannot actually replay.
-    if secrets and any(
-        _config_contains_secret(item, secrets) for item in (target, profile, replay_extra)
-    ):
-        raise ValueError("configuration contains an environment secret; use variable references")
+    reject_embedded_secrets(target, profile, replay_extra)
     result = _result_record(result, secrets) if secrets else result
     documents = {"replay.json": replay, "result.json": result}
     if trace is not None:
@@ -242,14 +247,21 @@ def write_bundle(
     return result
 
 
+def _parse(data: bytes, name: str) -> Any:
+    try:
+        return json.loads(data)
+    except RecursionError as exc:
+        raise ValueError(f"JSON is nested too deeply: {name}") from exc
+
+
 def read_json(path: Path, limit: int = MAX_BUNDLE_BYTES) -> Any:
-    return json.loads(_read_regular(path, limit))
+    return _parse(_read_regular(path, limit), path.name)
 
 
 def load_documents(directory: Path) -> dict[str, Any]:
     """Read a bundle within its byte budget and verify the manifest hashes."""
     manifest_data = _read_regular(directory / "manifest.json", MAX_BUNDLE_BYTES)
-    manifest = json.loads(manifest_data)
+    manifest = _parse(manifest_data, "manifest.json")
     if not isinstance(manifest, dict) or manifest.get("schema_version") != "1":
         raise ValueError("unsupported bundle manifest")
     hashes = manifest.get("sha256")
@@ -266,14 +278,14 @@ def load_documents(directory: Path) -> dict[str, Any]:
         remaining -= len(data)
         if digest(data) != expected:
             raise ValueError(f"artifact integrity mismatch: {name}")
-        documents[name] = json.loads(data)
+        documents[name] = _parse(data, name)
     return documents
 
 
 def load_replay(directory: Path) -> tuple[TargetConfig, Profile | None]:
     documents = load_documents(directory)
     replay = documents["replay.json"]
-    if not isinstance(replay, dict):
+    if not isinstance(replay, dict) or not isinstance(documents["result.json"], dict):
         raise ValueError("invalid replay document")
     if documents["result.json"].get("scope") == "auto_execution":
         raise ValueError(

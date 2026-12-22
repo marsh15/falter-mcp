@@ -43,6 +43,14 @@ class ControlledHttpFixture:
             def log_message(self, format: str, *args: Any) -> None:
                 pass
 
+            def send_error(self, code: int, *args: Any, **kwargs: Any) -> None:
+                # The base class calls this for requests it refuses by itself, such as one with
+                # an unlisted method. Those must not look as if nothing was sent.
+                with fixture._lock:
+                    if fixture._error is None:
+                        fixture._error = f"request refused by the fixture with status {int(code)}"
+                super().send_error(code, *args, **kwargs)
+
             def handle_request(self) -> None:
                 try:
                     if self.headers.get("Transfer-Encoding"):

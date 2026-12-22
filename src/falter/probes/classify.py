@@ -42,7 +42,8 @@ def classify_parameter(name: str, schema: dict[str, Any]) -> ParamClass:
     joined = "".join(words)
     if set(words) & _SECRET_WORDS or joined in _SECRET_WORDS or "apikey" in joined:
         return ParamClass.SECRET
-    if schema.get("format") in _URL_FORMATS or set(words) & _URL_WORDS:
+    declared = schema.get("format")
+    if (isinstance(declared, str) and declared in _URL_FORMATS) or set(words) & _URL_WORDS:
         return ParamClass.URL
     if set(words) & _PATH_WORDS:
         return ParamClass.PATH

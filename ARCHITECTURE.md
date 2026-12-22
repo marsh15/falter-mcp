@@ -39,7 +39,7 @@ reports) reads a bundle and checks its hashes first.
 | | `transport.py`, `http_transport.py`, `protocol.py` | Native stdio and HTTP sessions, era negotiation (`auto`), calls, bounded capture |
 | | `fixtures.py`, `http_fixture.py`, `observations.py` | Temporary fixtures, fingerprints (`snapshot`, `diff_snapshots`), reading declared state |
 | | `secret_observer.py` | Spots planted values in output streams without keeping them |
-| | `errors.py` | `TargetError` and `BudgetExceeded`, shared without importing a transport |
+| | `errors.py` | `TargetError`, `BudgetExceeded` and `SandboxError`, shared without importing a transport or the sandbox |
 | Judging | `evaluation.py` | `CaseTrace`, and `evaluate_case`: turns a recorded case into checks. Pure with respect to the server |
 | | `behavior_checks.py`, `contract_checks.py`, `pagination.py`, `sensitive_checks.py`, `schema.py` | Verdict logic for B001-B003, SC001-SC003, SA003/OP001 in profile runs |
 | | `wire.py` | Raw-message checks the SDK would paper over: P003/P004 result fields, P005 unknown method, SC006 tool names |
@@ -60,6 +60,7 @@ reports) reads a bundle and checks its hashes first.
 | | `isolation.py` | The older restricted `docker run` used only by the opt-in worker-safety test |
 | Measuring | `benchmark.py`, `behavior_benchmark.py`, `reference_benchmark.py` | Schema and behavior defect suites; the reference-server suite with Wilson intervals |
 | | `historical_benchmark.py` | Real published releases before and after a known fix (filesystem and git families), scanned in the sandbox (needs Docker) |
+| | `worker.py` | Disposable processes that bound schema validation and case generation |
 | | `corpus.py`, `generation.py` | Sequential reviewed corpus runs; offline case generation |
 
 `reference/` holds a server built on the real MCP SDK with bugs that can be switched on.
@@ -74,8 +75,8 @@ It is the main test subject and the source of the benchmark.
    P001/P002, SC001 and P006 checks.
 3. Tools are ordered so listing and search tools come first; their results feed later tools.
 4. For each tool, `_plan` builds probes: `synthesize` a plausible call, apply hints, ask
-   `plan_probes` for the rejected-input and boundary calls, add a repeat call when the tool
-   makes an annotation claim, and add escape calls when `fs_root` is set. Every probe is
+   `plan_probes` for the rejected-input and boundary calls, add a repeat call and four
+   simultaneous ones, and add escape calls when `fs_root` is set. Every probe is
    checked by `validate_arguments`, an independent validator, and only established probes are
    ever sent.
 5. `_run_session` starts a **fresh server process (or container) and fixture** for the tool and sends the
@@ -90,6 +91,20 @@ It is the main test subject and the source of the benchmark.
    incomplete result for the gate.
 8. `assemble_result` and `write_bundle` write the bundle. `trace.json` holds the tool traces,
    the reruns and the canary, which is what makes the later commands possible.
+
+## How a run fails
+
+A run has to end in one of four exit codes, and each is decided in one place.
+
+- **A server's misbehavior** is recorded on the tool it happened to and judged like any other
+  evidence. A schema Falter cannot plan from, a reply it cannot parse or a server that dies costs
+  that tool its verdicts, not the scan its bundle.
+- **A defect in Falter** while probing a tool is noted on that tool and becomes a `harness_error`
+  check (exit 2), so the evidence from the other tools is still written.
+- **Everything else** reaches `_reported` in `cli.py`, the only code that turns an exception into
+  a message and an exit code. Exit 1 is reserved for a required check that failed.
+- **Cleanup** (stopping a server, removing a container) runs through `finish_despite_cancel`, so
+  a deadline or Ctrl-C that lands during it is delivered only once the process is gone.
 
 ## A profile run, step by step
 

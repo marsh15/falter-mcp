@@ -231,3 +231,15 @@ def test_replay_rejects_changed_controller_identity(tmp_path, monkeypatch):
     )
     with pytest.raises(ValueError, match="source or runtime dependencies changed"):
         load_replay(bundle)
+
+
+def test_controller_identity_covers_every_source_file(tmp_path, monkeypatch):
+    import falter.artifacts
+
+    (tmp_path / "probes").mkdir()
+    probe = tmp_path / "probes" / "plan.py"
+    probe.write_text("A = 1")
+    monkeypatch.setattr(falter.artifacts, "__file__", str(tmp_path / "artifacts.py"))
+    before = falter.artifacts.controller_identity()["source_sha256"]
+    probe.write_text("A = 2")
+    assert falter.artifacts.controller_identity()["source_sha256"] != before

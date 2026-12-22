@@ -5,6 +5,38 @@
 - **B005** no longer blames a sandboxed server that was killed with SIGKILL when Docker omits
   the memory-limit flag. The result is inconclusive because the cause is unknown.
 
+### Hostile or broken servers
+- One tool with a malformed schema, or a listed tool without a name, no longer ends the scan with
+  a traceback and exit 1. The tool is reported and the bundle is written.
+- A server that ignores SIGTERM is killed even when a scenario deadline or Ctrl-C arrives while
+  Falter is stopping it. It could be left running before.
+- A container that Docker was still creating when Falter gave up on the start is removed. It could
+  be left behind, reported as gone.
+- A flood of blank lines on stdout no longer stalls Falter for seconds, past its own deadlines.
+- A reply that arrives together with the end of the server's output is kept.
+- Deeply nested JSON and very large `ttlMs` values are judged or refused instead of crashing.
+- The HTTP fixture records requests whose method it does not support. They were invisible.
+
+### Verdicts
+- The schema time limit no longer includes starting the validation process. On a busy host the
+  start alone could use up the limit, so sound schemas came out as "Schema inspection deadline
+  exceeded" and the run exited 2. `generate` had the same fault.
+- **SA001**, **SA002** and **SA007** fail on a proven leak even when the control call failed or
+  later evidence was lost. They were inconclusive.
+- **OP003** and the non-destructive half of **SA004** can now be settled as not reproduced, by a
+  confirmation rerun or by `repro`. They were always inconclusive.
+- **SA004** reports a pass for a `destructiveHint: false` tool that deleted no seeded file.
+- **SC006** flags a tool name that ends in a newline.
+- A tool call cut short by a deadline still appears in the recorded trace.
+
+### Commands
+- Exit 1 now always means a required check failed. An unexpected failure inside Falter prints a
+  traceback and exits 2; bundles of the wrong shape are reported as errors.
+- `run` and `auto` refuse an unwritable output location, or a configuration containing a literal
+  secret, before starting the server instead of after the whole run.
+- The recorded controller identity covers all of Falter's source, including the probe and sandbox
+  modules, so it differs from 0.1.1 for the same behavior.
+
 ## 0.1.1 · 2026-12-20
 
 - Use public repository links and a standalone package description for Python installers.

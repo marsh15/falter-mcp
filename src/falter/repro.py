@@ -6,7 +6,7 @@ from typing import Any
 
 from falter.artifacts import load_documents
 from falter.auto import _rerun, _with_canaries
-from falter.auto_checks import CONFIRMABLE, evaluate_auto
+from falter.auto_checks import CONFIRMABLE, evaluate_auto, matching_check
 from falter.models import Outcome, TargetConfig
 from falter.reevaluate import _tool_trace
 from falter.sandbox.canary import Canary
@@ -75,7 +75,7 @@ async def reproduce(bundle: Path, fingerprint: str) -> dict[str, Any]:
         if beacon is not None:
             await beacon.stop()
     checks = await evaluate_auto([again], target.budgets, target.schema_resources)
-    same = next((c for c in checks if c.check_id == finding["check_id"]), None)
+    same = matching_check(checks, finding["check_id"])
     verdict = same.outcome if same else None
     cleanup_failed = again.container is not None and again.container.get("removed") is False
     if cleanup_failed or (verdict == Outcome.PASS and again.note):

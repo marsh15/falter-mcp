@@ -42,3 +42,18 @@ def test_a_failure_needs_the_reruns_to_agree():
     assert unconfirmed == [failing]
     kept, unconfirmed = apply_confirmation([failing], {"a": [[failing], [failing]]})
     assert kept == [failing] and unconfirmed == []
+
+
+def test_a_rerun_that_exits_properly_settles_the_failure_as_not_reproduced():
+    failing, passing = shutdown_check([trace("a", False)]), shutdown_check([trace("a", True)])
+    assert failing and passing
+    kept, unconfirmed = apply_confirmation([failing], {"a": [[passing], [passing]]})
+    assert kept == [] and unconfirmed == [failing]
+
+
+def test_repro_can_see_that_a_shutdown_failure_was_fixed():
+    from falter.auto_checks import matching_check
+
+    passing = shutdown_check([trace("a", True)])
+    assert passing and matching_check([passing], "OP003:a") is passing
+    assert matching_check([passing], "SA004:a") is None

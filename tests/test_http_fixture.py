@@ -79,3 +79,17 @@ def test_models_validate_routes_and_request_expectations():
     raw["scenarios"][0]["expected_json_files"] = {"../bad": json.loads("null")}
     with pytest.raises(ValidationError):
         Profile.model_validate(raw)
+
+
+def test_a_request_with_an_unlisted_method_is_not_silently_lost():
+    import http.client
+
+    from falter.http_fixture import FixtureError
+
+    with ControlledHttpFixture(HttpFixtureConfig(routes=[])) as fixture:
+        client = http.client.HTTPConnection(fixture.url.removeprefix("http://"), timeout=5)
+        client.request("PROPFIND", "/private")
+        assert client.getresponse().status == 501
+        client.close()
+        with pytest.raises(FixtureError, match="501"):
+            fixture.observe()
