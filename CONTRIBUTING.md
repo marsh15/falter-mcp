@@ -76,5 +76,9 @@ the wheel, source archive and SHA256SUMS. Use a new version for changed files.
 
 PyPI is opt-in. Before enabling it, configure a PyPI trusted publisher for
 marsh15/falter-mcp, release.yml and the pypi environment. If only the upload
-fails, rerun the failed job after correcting publisher settings. For a previously
-released GitHub-only version, verify and upload its existing assets separately.
+fails, rerun the failed job after correcting publisher settings.
+
+To publish a version that is already on GitHub, run the workflow from main with only
+its tag: `gh workflow run release.yml -f pypi_tag=v0.1.2`. It builds nothing and
+creates no release. It downloads that release's files, checks them against SHA256SUMS
+and uploads those same files. Releases without SHA256SUMS, such as v0.1.0, are refused.
