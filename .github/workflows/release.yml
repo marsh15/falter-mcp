@@ -6,12 +6,16 @@ on:
         description: Also publish to PyPI using Trusted Publishing
         type: boolean
         default: false
+      pypi_tag:
+        description: Only publish this existing GitHub release to PyPI, for example v0.1.2
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency: release
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.pypi_tag == ''
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -64,9 +68,38 @@ jobs:
         run: |
           sha256sum --check SHA256SUMS
           gh release create "$TAG" --target "$GITHUB_SHA" --title "Falter $TAG" --generate-notes falter-* SHA256SUMS
+  existing-release:
+    if: github.ref == 'refs/heads/main' && inputs.pypi_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.pypi_tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::pypi_tag must look like v0.1.2"; exit 1; }
+          wheel="falter-${TAG#v}-py3-none-any.whl"
+          sdist="falter-${TAG#v}.tar.gz"
+          mkdir dist
+          for file in "$wheel" "$sdist" SHA256SUMS; do
+            gh release download "$TAG" --dir dist --pattern "$file"
+          done
+          cd dist
+          diff <(printf '%s\n' "$wheel" "$sdist" | sort) <(awk '{print $2}' SHA256SUMS | sort)
+          sha256sum --check --strict SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: distributions
+          path: dist/
+          if-no-files-found: error
   pypi:
-    if: inputs.publish_pypi
-    needs: github-release
+    # One of the two jobs is always skipped, so the default success() check would skip this too.
+    if: >-
+      !cancelled() && (needs.existing-release.result == 'success' ||
+      (inputs.publish_pypi && needs.github-release.result == 'success'))
+    needs: [github-release, existing-release]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
