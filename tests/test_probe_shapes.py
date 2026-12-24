@@ -8,6 +8,7 @@ import pytest
 
 from falter import auto
 from falter.models import TargetConfig
+from falter.probes.chain import derive_hints
 from falter.probes.classify import ParamClass, classify_tool
 from falter.probes.escape import escape_arguments
 from falter.probes.plan import plan_probes
@@ -218,6 +219,11 @@ def test_a_listed_value_too_large_to_repeat_costs_only_itself(monkeypatch):
         auto._plan({"name": "t", "inputSchema": schema}, make_target(), {}, listed, 0)
     )
     assert note is None and records[0].arguments == {"path": "a"}
+
+
+def test_a_huge_listed_path_is_not_copied_for_every_path_parameter():
+    listed = {"files": [{"path": "a/" * 1_000_000, "id": "x" * 4097, "name": "n" * 4096}]}
+    assert derive_hints("list_files", listed) == {"name": "n" * 4096}
 
 
 def test_a_refused_hint_is_not_forgotten_when_the_next_attempt_is_too_large(monkeypatch):

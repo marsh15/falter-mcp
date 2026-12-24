@@ -49,7 +49,8 @@ way. `tests/test_quirky_servers.py` holds one of each.
 - A long error message, or a schema whose parameters all share one large definition, can no longer
   hold up the scan past its deadline or fill the memory. That includes a definition with a long
   description, default, reference or list. A schema over its size or depth budget is not read at
-  all, nor are arguments too large to send, and the coverage note says so.
+  all, nor are arguments too large to send, and the coverage note says so. A path or identifier of
+  more than 4096 characters that a tool listed is not used for later calls.
 - `${fixture}` resolves to the same path the server is given.
 - Errors about configuration files name the file and what is wrong with it.
 

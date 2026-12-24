@@ -4,6 +4,9 @@ from typing import Any
 
 LISTING_PREFIXES = ("list", "search", "find", "browse")
 _KEYS = ("id", "path", "name", "uri", "url")
+# No real path or identifier is longer. Every parameter of its kind gets a copy of the value, so a
+# server that lists a huge one could fill the memory.
+MAX_LISTED_LENGTH = 4096
 
 
 def _first_item(structured: Any) -> dict[str, Any] | None:
@@ -33,6 +36,8 @@ def derive_hints(tool_name: str, structured: Any) -> dict[str, str | int]:
     hints: dict[str, str | int] = {}
     for key in _KEYS:
         value = item.get(key)
+        if isinstance(value, str) and len(value) > MAX_LISTED_LENGTH:
+            continue
         if isinstance(value, str | int) and not isinstance(value, bool):
             hints[key] = value
     if "uri" in hints and "url" not in hints:
