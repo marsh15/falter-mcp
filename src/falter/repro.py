@@ -61,6 +61,8 @@ async def reproduce(bundle: Path, fingerprint: str) -> dict[str, Any]:
     stored = next((t for t in trace["tools"] if t["name"] == finding["tool"]), None)
     if stored is None:
         raise ValueError("the bundle has no stored calls for this finding's tool")
+    if stored.get("arguments_shortened"):
+        raise ValueError("this tool's calls were too large to store whole; run the scan again")
     target = TargetConfig.model_validate(replay["target"])
     setup = _with_canaries(ScanSetup.model_validate(replay["auto"]["setup"]), trace.get("canary"))
     sandbox = await _stored_sandbox(replay["auto"].get("sandbox"))

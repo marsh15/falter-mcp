@@ -6,8 +6,9 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from falter.artifacts import digest
+from falter.artifacts import digest, load_documents
 from falter.cli import app
+from falter.shortening import shortened_result, shortened_trace
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
@@ -70,6 +71,18 @@ def rewrite(bundle: Path, name: str, document: dict) -> None:
     manifest = json.loads((bundle / "manifest.json").read_text())
     manifest["sha256"][name] = digest(payload)
     (bundle / "manifest.json").write_text(json.dumps(manifest))
+
+
+@pytest.mark.parametrize(("kind", "mode", "revision", "profile"), RUNS)
+def test_a_shortened_run_is_never_called_different(tmp_path, kind, mode, revision, profile):
+    bundle = make_bundle(tmp_path, kind, mode, revision, profile)
+    stored = load_documents(bundle)
+    rewrite(bundle, "result.json", shortened_result(stored["result.json"], 40))
+    rewrite(bundle, "trace.json", shortened_trace(stored["trace.json"], 40, True))
+    outcome = reevaluate(bundle)
+    assert outcome.exit_code == 2, outcome.output
+    assert "incomplete" in outcome.output and "differs" not in outcome.output
+    assert "rests on redacted or shortened content" in outcome.output
 
 
 @pytest.mark.parametrize(("kind", "mode", "revision", "profile"), RUNS)

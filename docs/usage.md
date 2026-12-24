@@ -513,7 +513,9 @@ error exits 2.
 ## Artifacts, reports, and replay
 
 A run contains private `result.json`, `replay.json`, `trace.json`, and SHA-256 `manifest.json` files.
-The 64 MiB bundle limit applies to the combined size of these files when writing or reading.
+The 64 MiB bundle limit applies to the combined size of these files when writing or reading. A run
+that would exceed it leaves out the raw traffic, then shortens its longest values, and says so in
+its output and as `shortened_over_bytes` in `result.json`. No verdict is lost to that.
 Directories use mode 0700 and files use 0600. Git ignores run artifacts. HTML reports
 escape target data, use no scripts or remote assets, disable active content, and do
 not rerun tests. When a manifest is present, Falter verifies the bundle hashes before
@@ -529,8 +531,8 @@ contexts are rejected instead of silently being reinterpreted.
 
 `falter replay BUNDLE --reevaluate` judges the stored `trace.json` again and reports
 whether every verdict is unchanged. It exits 0 when they are and 1 when any differs, whatever
-the verdicts were, and 2 when none differs but some rest on content that was redacted, which it
-names. It starts no target and needs no `--trust-target`.
+the verdicts were, and 2 when none differs but some rest on content that was redacted or shortened,
+which it names. It starts no target and needs no `--trust-target`.
 The trace holds the discovered tools, the concrete arguments, the responses, and the
 fixture state observed after cleanup. Checks that read live output streams (SA003 and
 OP001) are not re-evaluated, and the output says how many were skipped. A bundle from an older
