@@ -4,6 +4,10 @@ from typing import Any
 from urllib.parse import unquote
 
 MAX_REFERENCE_HOPS = 32
+# A definition that many parameters share is read again for each of them, so what is read of it must
+# be short: JSON Schema has seven types and lists none twice, and no real reference is this long.
+MAX_TYPES = 7
+MAX_REFERENCE_LENGTH = 4096
 _CHOICES = ("anyOf", "oneOf", "allOf")
 # What hints and probes read of a parameter. Nothing else is copied out of a shared definition: a
 # server could give it thousands of keys, and thousands of parameters that each need a copy.
@@ -17,6 +21,8 @@ def local_reference(reference: Any, root: Any) -> dict[str, Any] | None:
     """The object a `#/...` reference names inside `root`, or None if there is none."""
     if not isinstance(reference, str) or not reference.startswith("#/"):
         return None
+    if len(reference) > MAX_REFERENCE_LENGTH:
+        return None
     node = root
     for part in unquote(reference[2:]).split("/"):
         part = part.replace("~1", "/").replace("~0", "~")
@@ -27,6 +33,12 @@ def local_reference(reference: Any, root: Any) -> dict[str, Any] | None:
         else:
             return None
     return node if isinstance(node, dict) else None
+
+
+def declared_types(schema: dict[str, Any]) -> list[Any]:
+    """The types a schema allows, whether it names one or lists several. [None] if it has none."""
+    kind = schema.get("type")
+    return kind[:MAX_TYPES] if isinstance(kind, list) else [kind]
 
 
 def _is_index(part: str) -> bool:

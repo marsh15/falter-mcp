@@ -30,9 +30,9 @@ way. `tests/test_quirky_servers.py` holds one of each.
 
 ### Evidence and secrets
 - Redaction and SA003/OP001 recognise a secret however a JSON encoder escaped it, including JSON
-  inside JSON. Redaction also hides a secret cut off by a length limit and the long lines of a
-  multi-line one, and a secret of eight characters or more returned as a JSON number. Matching takes
-  linear time on hostile text.
+  inside JSON. Redaction also hides a secret cut off by a length limit, even right before the
+  backslash it ends in, the long lines of a multi-line one, and a secret of eight characters or more
+  returned as a JSON number. Matching takes linear time on hostile text.
 - Validation errors no longer quote the server's reply, which could hold most of a secret, and the
   SDK's own log no longer prints one to the terminal.
 - A run too large for its bundle leaves out raw traffic instead of failing without a bundle.
@@ -47,8 +47,9 @@ way. `tests/test_quirky_servers.py` holds one of each.
 - A truncated HTTP reply, an unbounded or non-finite number in a schema, a very long `$ref` chain
   and a very deeply nested fixture file are judged where they occur.
 - A long error message, or a schema whose parameters all share one large definition, can no longer
-  hold up the scan past its deadline or fill the memory. A schema over its size or depth budget is
-  not read at all, and the coverage note says so.
+  hold up the scan past its deadline or fill the memory. That includes a definition with a long
+  description, default, reference or list. A schema over its size or depth budget is not read at
+  all, nor are arguments too large to send, and the coverage note says so.
 - `${fixture}` resolves to the same path the server is given.
 - Errors about configuration files name the file and what is wrong with it.
 

@@ -9,6 +9,7 @@ import pytest
 from falter import auto
 from falter.models import TargetConfig
 from falter.probes.classify import ParamClass, classify_tool
+from falter.probes.escape import escape_arguments
 from falter.probes.plan import plan_probes
 from falter.probes.shapes import local_reference, parameters, unwrapped
 from falter.probes.ssrf import url_parameter
@@ -129,8 +130,20 @@ def test_titles_beside_a_shared_reference_do_not_copy_the_whole_definition():
     assert found["p7"] == {**TEXT, "maxLength": 9, "description": "d7"}
 
 
-def test_a_schema_over_its_byte_budget_is_not_read_for_planning(monkeypatch):
-    target = TargetConfig(
+# Each fits the schema budget. Read once per parameter, it took from seconds to minutes.
+SHARED = {
+    "description": {**TEXT, "description": "x " * 60_000},
+    "description-list": {**TEXT, "description": [1] * 40_000},
+    "types": {"type": ["null"] * 14_000 + ["string"]},
+    "reference": {"anyOf": [{"$ref": "#/" + "%61" * 40_000}, TEXT]},
+    "default": {**TEXT, "default": "x" * 120_000},
+    "default-list": {"type": "array", "default": [1] * 40_000},
+    "default-empty-lists": {"type": "array", "default": [[]] * 30_000},
+}
+
+
+def make_target(**budgets):
+    return TargetConfig(
         schema_version="1",
         id="t",
         command=[sys.executable],
@@ -139,8 +152,60 @@ def test_a_schema_over_its_byte_budget_is_not_read_for_planning(monkeypatch):
         transport="stdio",
         execution="native",
         identity="t@1",
-        budgets={"schema_bytes": 200},
+        budgets=budgets,
     )
+
+
+@pytest.mark.parametrize("shape", SHARED)
+def test_planning_reads_what_parameters_share_in_bounded_time(shape, monkeypatch):
+    async def unproven(tool, target, kind, reason, arguments, *_):
+        return auto.ProbeRecord(kind, reason, arguments, "unproven")
+
+    monkeypatch.setattr(auto, "_checked", unproven)
+    names = [f"p{n}" for n in range(2600)]
+    schema = {
+        "type": "object",
+        "properties": {name: {"$ref": "#/$defs/L"} for name in names},
+        "required": names,
+        "$defs": {"L": SHARED[shape]},
+    }
+    listed = {"name": "t", "inputSchema": schema}
+    started = time.process_time()
+    records, note = asyncio.run(auto._plan(listed, make_target(), {}, {}, 0, "/work/root", "s"))
+    escape_arguments(listed, {}, "/work/root")
+    assert time.process_time() - started < 3
+    assert note and "not read" not in note
+    # What is planned is recorded, so it must not add up to gigabytes either.
+    assert len(records) < 10 and (not records or "default" not in shape)
+
+
+def test_null_branches_passed_over_count_towards_the_synthesis_budget():
+    assert synthesize({"anyOf": [{"type": "null"}] * 1000 + [TEXT]}) == "a"
+    with pytest.raises(CannotSynthesize):
+        synthesize({"anyOf": [{"type": "null"}] * 5000 + [TEXT]})
+
+
+def test_a_listed_value_too_large_to_repeat_costs_only_itself(monkeypatch):
+    async def proven(tool, target, kind, reason, arguments, *_):
+        return auto.ProbeRecord(kind, reason, arguments, "established")
+
+    monkeypatch.setattr(auto, "_checked", proven)
+    schema = {"type": "object", "properties": {"path": TEXT}, "required": ["path"]}
+    listed = {"path": "x" * 3_000_000}
+    records, note = asyncio.run(
+        auto._plan({"name": "t", "inputSchema": schema}, make_target(), {}, listed, 0)
+    )
+    assert note is None and records[0].arguments == {"path": "a"}
+
+
+def test_only_a_tool_that_can_be_probed_asks_for_the_canary_network():
+    wanted = tool({**TEXT, "description": "x" * 200}, "url")
+    assert auto._needs_canary([wanted], {}, make_target().budgets)
+    assert not auto._needs_canary([wanted], {}, make_target(schema_bytes=200).budgets)
+
+
+def test_a_schema_over_its_byte_budget_is_not_read_for_planning(monkeypatch):
+    target = make_target(schema_bytes=200)
     monkeypatch.setattr(auto, "plan_probes", lambda *_: pytest.fail("the schema was read"))
     listed = tool({**TEXT, "description": "x" * 200})
     records, note = asyncio.run(auto._plan(listed, target, {}, {}, time.monotonic() + 30))

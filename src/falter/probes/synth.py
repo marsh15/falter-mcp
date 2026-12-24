@@ -6,7 +6,7 @@ independent validator before it is sent, so a wrong guess only means the tool is
 
 from typing import Any
 
-from falter.probes.shapes import MAX_REFERENCE_HOPS, local_reference
+from falter.probes.shapes import MAX_REFERENCE_HOPS, declared_types, local_reference
 
 MAX_DEPTH = 8
 MAX_REPEAT = 64
@@ -116,6 +116,9 @@ def _synthesize(
         if isinstance(branches, list) and branches:
             for branch in branches:
                 if isinstance(branch, dict) and branch.get("type") == "null":
+                    budget[0] -= 1  # Passing it over takes time as well.
+                    if budget[0] < 0:
+                        break
                     continue
                 try:
                     return _synthesize(branch, root, depth + 1, seen, budget)
@@ -126,7 +129,7 @@ def _synthesize(
         return _synthesize(schema["allOf"][0], root, depth + 1, seen, budget)
     kind = schema.get("type")
     if isinstance(kind, list):
-        kind = next((item for item in kind if item != "null"), None)
+        kind = next((item for item in declared_types(schema) if item != "null"), None)
     if kind is None and "properties" in schema:
         kind = "object"
     if kind == "object":

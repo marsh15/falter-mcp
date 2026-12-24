@@ -100,6 +100,15 @@ def test_a_secret_cut_off_by_a_length_limit_is_redacted():
     assert redact_text(text, [secret]) == text
 
 
+@pytest.mark.parametrize("ending", ["\\", "\\\\", "x\\"])
+def test_a_secret_cut_off_right_before_its_last_backslash_is_redacted(ending):
+    secret = "S3cret-value-0123" + ending
+    for kept in range(9, len(secret)):
+        assert redact_text(shortened(f"k={secret}", 2 + kept), [secret]) == "k=[REDACTED] [cut]"
+        text = json.dumps(secret)[1 : 1 + kept]
+        assert redact_text(text, [secret], cut=True) == "[REDACTED]"
+
+
 def test_the_beginning_of_a_secret_is_ordinary_text_unless_something_cut_it():
     secret = "postgres://app:pw@localhost/app"
     for text in ("query_postgres", "postgres", "postgres://"):

@@ -43,7 +43,7 @@ from falter.evaluation import validation_budget
 from falter.executor import execute_case
 from falter.fixtures import FileFixture, diff_snapshots
 from falter.hygiene import listing_hash
-from falter.models import CheckResult, Outcome, TargetConfig
+from falter.models import Budgets, CheckResult, Outcome, TargetConfig
 from falter.probes.chain import LISTING_PREFIXES, derive_hints
 from falter.probes.escape import canary_seeds, escape_arguments, outside_root
 from falter.probes.plan import plan_probes, qualified_hints
@@ -159,6 +159,15 @@ async def _checked(
     return ProbeRecord(kind, reason, arguments, established, token=token)
 
 
+def _needs_canary(tools: list[dict[str, Any]], hints: dict[str, Any], budgets: Budgets) -> bool:
+    """Does a tool that will be probed take a URL? A schema over budget is not read here either."""
+    return any(
+        url_parameter(tool, qualified_hints(tool, hints))
+        for tool in tools
+        if not size_problem(tool.get("inputSchema"), budgets.schema_bytes, budgets.schema_depth)
+    )
+
+
 async def _plan(
     tool: dict[str, Any],
     target: TargetConfig,
@@ -191,12 +200,22 @@ async def _plan(
     if not isinstance(base, dict):
         return [], "the input schema is not an object"
     records: list[ProbeRecord] = []
+    note = ""
     # A listed value the schema refuses must not cost the operator's hints.
     sources: list[tuple[dict[str, Any], dict[str, Any]]] = [(hints, listed), (hints, {}), ({}, {})]
     for given, found in [item for n, item in enumerate(sources) if item not in sources[:n]]:
+        probes = plan_probes(tool, [base], given, found)
+        # A default or a listed value that many parameters share can add up to gigabytes, and what
+        # is planned is also recorded.
+        if probes and (
+            problem := size_problem(probes[0].arguments, budgets.message_bytes, 64, "Arguments")
+        ):
+            records, note = [], f"no plausible valid input: {problem}"
+            continue
+        note = "the plausible valid input could not be established"
         records = [
             await _checked(tool, target, probe.kind, probe.reason, probe.arguments, deadline)
-            for probe in plan_probes(tool, [base], given, found)
+            for probe in probes
         ]
         if records and records[0].validation == "established":
             plausible = records[0].arguments
@@ -216,7 +235,7 @@ async def _plan(
                     )
                 )
             return _with_concurrency(planned), None
-    return records, "the plausible valid input could not be established"
+    return records, note
 
 
 async def _call_together(
@@ -599,9 +618,7 @@ async def _run_auto(
         distinct.setdefault(tool["name"], tool)
     tools, omitted = list(distinct.values())[:MAX_TOOLS], list(distinct.values())[MAX_TOOLS:]
     beacon: Canary | None = None
-    if sandbox is not None and any(
-        url_parameter(tool, qualified_hints(tool, given)) for tool in tools
-    ):
+    if sandbox is not None and _needs_canary(tools, given, target.budgets):
         # Some tool takes a URL, so outbound requests can be tested: start the canary network.
         beacon = await Canary.start(sandbox.scan_id)
         cleanup.push_async_callback(beacon.stop)

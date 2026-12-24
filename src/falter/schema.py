@@ -163,18 +163,28 @@ def _result(check_id: str, outcome: Outcome, message: str, dialect: Any) -> Chec
 def _check_size(value: Any, max_bytes: int, max_depth: int, label: str) -> str | None:
     try:
         stack: list[tuple[Any, int]] = [(value, 1)]
+        # Never more than the encoded size. A value can hold one large object thousands of times,
+        # which costs nothing until it is written out, so that is not attempted when it is too big.
+        least = 0
         while stack:
             item, depth = stack.pop()
             if depth > max_depth:
                 return f"{label} depth budget exceeded"
+            least += 2  # Its brackets.
             if isinstance(item, dict):
-                stack.extend(
-                    (child, depth + 1) for child in item.values() if isinstance(child, (dict, list))
-                )
+                least += sum(len(key) for key in item if isinstance(key, str))
+                children = list(item.values())
             elif isinstance(item, list):
-                stack.extend(
-                    (child, depth + 1) for child in item if isinstance(child, (dict, list))
-                )
+                children = item
+            else:
+                break  # The value itself is no object or array.
+            for child in children:
+                if isinstance(child, (dict, list)):
+                    stack.append((child, depth + 1))
+                else:
+                    least += len(child) if isinstance(child, str) else 1
+            if least > max_bytes:
+                return f"{label} byte budget exceeded"
         encoded = json.dumps(value, ensure_ascii=True, allow_nan=False).encode()
     except (TypeError, ValueError, RecursionError):
         return f"{label} is not serializable JSON"
@@ -183,9 +193,9 @@ def _check_size(value: Any, max_bytes: int, max_depth: int, label: str) -> str |
     return None
 
 
-def size_problem(schema: Any, max_bytes: int, max_depth: int) -> str | None:
-    """Why a schema is over budget, or None. For code that reads it before it is validated."""
-    return _check_size(schema, max_bytes, max_depth, "Schema")
+def size_problem(value: Any, max_bytes: int, max_depth: int, label: str = "Schema") -> str | None:
+    """Why a value is over budget, or None. For code that reads it before it is validated."""
+    return _check_size(value, max_bytes, max_depth, label)
 
 
 def _run(

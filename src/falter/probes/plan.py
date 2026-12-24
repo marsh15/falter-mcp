@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from falter.probes.classify import ParamClass, classify_parameter, classify_tool
-from falter.probes.shapes import parameters, unwrapped
+from falter.probes.shapes import declared_types, parameters, unwrapped
 
 ProbeKind = Literal[
     "valid", "missing-required", "wrong-type", "extra-property", "boundary-min", "boundary-max"
@@ -29,8 +29,7 @@ class Probe:
 
 
 def _type_of(schema: Any) -> str | None:
-    kind = schema.get("type") if isinstance(schema, dict) else None
-    kinds = kind if isinstance(kind, list) else [kind]
+    kinds = declared_types(schema) if isinstance(schema, dict) else []
     return next((item for item in kinds if item in _WRONG_VALUE), None)
 
 

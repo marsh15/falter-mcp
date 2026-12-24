@@ -306,6 +306,11 @@ def test_a_numeric_secret_is_hidden_when_it_is_returned_as_a_number():
     }
 
 
+def test_numbers_are_not_searched_when_no_secret_could_be_one(monkeypatch):
+    monkeypatch.setattr("falter.artifacts.redact_text", lambda *_: pytest.fail("searched"))
+    assert redact([1.5, 8412345678901], ["plain-secret", "8080"]) == [1.5, 8412345678901]
+
+
 def test_a_numeric_secret_in_a_configuration_is_refused(tmp_path, monkeypatch):
     monkeypatch.setenv("FALTER_TEST_ACCOUNT", "8412345678901")
     target = make_target(tmp_path, env={"ACCOUNT": "FALTER_TEST_ACCOUNT"})

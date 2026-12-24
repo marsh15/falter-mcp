@@ -4,7 +4,7 @@ import re
 from enum import StrEnum
 from typing import Any
 
-from falter.probes.shapes import parameters
+from falter.probes.shapes import declared_types, parameters
 
 
 class ParamClass(StrEnum):
@@ -31,13 +31,24 @@ def _words(name: str) -> list[str]:
 
 
 def _is_text(schema: dict[str, Any]) -> bool:
-    kind = schema.get("type")
-    kinds = kind if isinstance(kind, list) else [kind]
-    return "string" in kinds and "enum" not in schema and "const" not in schema
+    return "string" in declared_types(schema) and "enum" not in schema and "const" not in schema
 
 
-def classify_parameter(name: str, schema: dict[str, Any]) -> ParamClass:
-    """Classify one property. Secrets win over URLs, which win over paths."""
+def _described(description: str) -> ParamClass:
+    if _URL_PHRASES.search(description):
+        return ParamClass.URL
+    if _PATH_PHRASES.search(description):
+        return ParamClass.PATH
+    return ParamClass.TEXT
+
+
+def classify_parameter(
+    name: str, schema: dict[str, Any], searched: dict[str, ParamClass] | None = None
+) -> ParamClass:
+    """Classify one property. Secrets win over URLs, which win over paths.
+
+    `searched` remembers what each description says, for a caller with several parameters.
+    """
     if not isinstance(schema, dict) or not _is_text(schema):
         return ParamClass.OTHER
     words = _words(name)
@@ -51,15 +62,19 @@ def classify_parameter(name: str, schema: dict[str, Any]) -> ParamClass:
         return ParamClass.PATH
     if words and (words[-1] == "id" or words == ["uuid"]):
         return ParamClass.ID
-    description = str(schema.get("description", ""))
-    if _URL_PHRASES.search(description):
-        return ParamClass.URL
-    if _PATH_PHRASES.search(description):
-        return ParamClass.PATH
-    return ParamClass.TEXT
+    description = schema.get("description")
+    if not isinstance(description, str):
+        return ParamClass.TEXT
+    searched = {} if searched is None else searched
+    if description not in searched:
+        searched[description] = _described(description)
+    return searched[description]
 
 
 def classify_tool(input_schema: dict[str, Any]) -> dict[str, ParamClass]:
+    # Thousands of parameters can share one long description, which is then searched only once.
+    searched: dict[str, ParamClass] = {}
     return {
-        name: classify_parameter(name, schema) for name, schema in parameters(input_schema).items()
+        name: classify_parameter(name, schema, searched)
+        for name, schema in parameters(input_schema).items()
     }

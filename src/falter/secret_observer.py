@@ -162,7 +162,8 @@ def _cut_off(text: str, plain: str, value: str) -> tuple[int, int] | None:
     origins = None
     for form, letters in filter(None, ((wanted, 0), _after_backslash(wanted))):
         head = form[: MIN_PARTIAL - max(0, letters - 1)]
-        at = plain.find(head, max(0, len(plain) - len(form) + 1))
+        # The whole plain form can be there too: it does not show a backslash the value ends in.
+        at = plain.find(head, max(0, len(plain) - len(form)))
         while at >= 0:
             if form.startswith(plain[at:]):
                 origins = origins or _Origins(text)
