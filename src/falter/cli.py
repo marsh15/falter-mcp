@@ -8,7 +8,7 @@ import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import uuid4
 
 import typer
@@ -102,6 +102,13 @@ def _load(path: Path, model: type[TargetConfig] | type[Profile]) -> TargetConfig
     return model.model_validate_json(json.dumps(read_json(path, limit=1024 * 1024)))
 
 
+def _note_shortened(result: dict[str, Any]) -> None:
+    if limit := result.get("shortened_over_bytes"):
+        typer.echo(
+            f"The run was too large to store whole: values over {limit} bytes were shortened"
+        )
+
+
 def _execute(target: TargetConfig, profile: Profile | None, output: Path | None) -> None:
     # Spawned schema workers import the console entry point. Keep SDK imports out
     # of that bootstrap so startup does not consume the validation budget.
@@ -117,6 +124,7 @@ def _execute(target: TargetConfig, profile: Profile | None, output: Path | None)
     result = asyncio.run(execute_run(target, profile, destination))
     typer.echo(f"Checks: {len(result['checks'])}; CI exit: {result['exit_code']}")
     typer.echo(f"Artifacts: {destination}")
+    _note_shortened(result)
     raise typer.Exit(result["exit_code"])
 
 
@@ -221,6 +229,7 @@ def auto(
             f"CI exit: {result['exit_code']}"
         )
         typer.echo(f"Artifacts: {destination}")
+        _note_shortened(result)
         for item in result["findings"]:
             reproduction = item["reproduction"]
             command = (
@@ -264,7 +273,9 @@ def replay(
             for item in outcome["differences"]:
                 typer.echo(f"  differs: {_shown(item['check_id'])}", err=True)
             for check_id in outcome["undecided"]:
-                typer.echo(f"  rests on redacted content: {_shown(check_id)}", err=True)
+                typer.echo(
+                    f"  rests on redacted or shortened content: {_shown(check_id)}", err=True
+                )
             raise typer.Exit({"identical": 0, "DIFFERENT": 1}.get(verdict, 2))
         if not trust_target:
             raise ValueError("review the stored target configuration, then supply --trust-target")

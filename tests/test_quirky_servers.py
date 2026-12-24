@@ -228,7 +228,9 @@ def test_a_verdict_resting_on_redacted_content_is_left_undecided(tmp_path, monke
     assert not again["differences"] and not again["identical"]
     assert again["undecided"] == ["SC002:s"]
     shown = CliRunner().invoke(app, ["replay", str(tmp_path / "bundle"), "--reevaluate"])
-    assert shown.exit_code == 2 and "rests on redacted content: SC002:s" in shown.output
+    assert (
+        shown.exit_code == 2 and "rests on redacted or shortened content: SC002:s" in shown.output
+    )
 
 
 def test_a_request_logged_after_its_call_was_read_is_still_credited(tmp_path):

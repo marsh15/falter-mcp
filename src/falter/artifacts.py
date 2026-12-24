@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from falter import __version__
 from falter.models import Profile, TargetConfig
 from falter.secret_observer import MIN_PARTIAL, contains_value, redact_text
+from falter.shortening import STEPS, is_larger, shortened_result, shortened_trace
 
 MAX_BUNDLE_BYTES = 64 * 1024 * 1024
 TRACED_BUNDLE = {"replay.json", "result.json", "trace.json"}
@@ -268,6 +269,24 @@ def _without_raw(evidence: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _payloads(documents: dict[str, Any], *, compact: bool = False) -> dict[str, bytes] | None:
+    """The files of a bundle with their manifest, or None if they are over its byte budget."""
+    if is_larger(documents, MAX_BUNDLE_BYTES):
+        return None
+    payloads = {name: _encoded(value, compact=compact) for name, value in documents.items()}
+    manifest = {"schema_version": "1", "sha256": {n: digest(b) for n, b in payloads.items()}}
+    payloads["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode()
+    return payloads if sum(map(len, payloads.values())) <= MAX_BUNDLE_BYTES else None
+
+
+def _mark_unrepeatable(result: dict[str, Any], trace: dict[str, Any]) -> None:
+    """Offer no command to run a finding again when its calls are no longer whole."""
+    changed = {item["name"] for item in trace.get("tools", []) if item.get("arguments_shortened")}
+    for finding in result.get("findings", []):
+        if finding.get("tool") in changed:
+            finding["reproduction"] = None
+
+
 def write_bundle(
     directory: Path,
     target: TargetConfig,
@@ -293,16 +312,27 @@ def write_bundle(
     documents = {"replay.json": replay, "result.json": result}
     if trace is not None:
         documents["trace.json"] = _trace_record(trace, secrets) if secrets else trace
-    payloads = {name: _encoded(value) for name, value in documents.items()}
-    if sum(map(len, payloads.values())) > MAX_BUNDLE_BYTES:
+    payloads = _payloads(documents)
+    if payloads is None:
         # What a server said is kept up to three times and grows when escaped. The verdicts and
         # the trace behind them matter more than the raw copy, so that copy goes first.
-        result = {**result, "evidence": [_without_raw(item) for item in result["evidence"]]}
+        result = {**result, "evidence": [_without_raw(i) for i in result.get("evidence", [])]}
         documents["result.json"] = result
-        payloads = {name: _encoded(value, compact=True) for name, value in documents.items()}
-    manifest = {"schema_version": "1", "sha256": {n: digest(b) for n, b in payloads.items()}}
-    payloads["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode()
-    if sum(map(len, payloads.values())) > MAX_BUNDLE_BYTES:
+        payloads = _payloads(documents, compact=True)
+    # Next go the ends of the longest values. A run that ended without a bundle would hide what it
+    # found, and a server decides how much it says. The calls are needed to run a finding again,
+    # so at each size they are shortened last.
+    whole = documents
+    for limit, arguments in [(limit, last) for limit in STEPS for last in (False, True)]:
+        if payloads is not None:
+            break
+        documents = {**whole, "result.json": shortened_result(whole["result.json"], limit)}
+        if "trace.json" in whole:
+            documents["trace.json"] = shortened_trace(whole["trace.json"], limit, arguments)
+            _mark_unrepeatable(documents["result.json"], documents["trace.json"])
+        result = documents["result.json"]
+        payloads = _payloads(documents, compact=True)
+    if payloads is None:
         raise ValueError("run evidence exceeds bundle byte budget")
     directory.mkdir(mode=0o700, parents=True, exist_ok=False)
     for name, payload in payloads.items():

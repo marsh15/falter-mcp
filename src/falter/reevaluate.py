@@ -147,21 +147,25 @@ async def reevaluate(bundle: Path) -> dict[str, Any]:
         if old != new
     ]
     # Redaction can change whether a value satisfies its schema. A verdict that rests on content
-    # the bundle no longer holds cannot be judged again: neither identical nor different.
-    redacted = [
+    # the bundle no longer holds cannot be judged again: neither identical nor different. The same
+    # goes for values that were shortened to fit, which nothing in the verdict itself shows.
+    undecided = [
         item
         for item in differing
-        if (target.env or target.headers)
-        and item["stored"]
-        and REDACTED in json.dumps(item["stored"])
+        if "shortened_over_bytes" in trace
+        or (
+            (target.env or target.headers)
+            and item["stored"]
+            and REDACTED in json.dumps(item["stored"])
+        )
     ]
-    differing = [item for item in differing if item not in redacted]
+    differing = [item for item in differing if item not in undecided]
     return {
-        "checks": len(kept) - len(redacted),
+        "checks": len(kept) - len(undecided),
         "not_reevaluated": skipped,
         "differences": differing,
-        "undecided": [item["check_id"] for item in redacted],
-        "identical": not differing and not redacted,
+        "undecided": [item["check_id"] for item in undecided],
+        "identical": not differing and not undecided,
     }
 
 

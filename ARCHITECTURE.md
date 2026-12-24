@@ -52,6 +52,7 @@ reports) reads a bundle and checks its hashes first.
 | | `probes/ssrf.py` | The five outbound-request probes and the control call, for a tool with a URL parameter |
 | | `probes/classify.py`, `plan.py`, `chain.py`, `escape.py` | Parameter classes; which probes to make; ids reused from list results; escape payloads and canary seeds |
 | Evidence | `artifacts.py` | Bundle writing and hash-checked loading (`load_documents`, `load_replay`) |
+| | `shortening.py` | Shortens the longest recorded values, after redaction, when a run is too large for its bundle |
 | | `reevaluate.py`, `repro.py` | Judge a stored trace again; re-run one finding |
 | | `scorecard.py`, `report.py` | Scorecard, badge, SARIF; HTML report |
 | Sandbox | `sandbox/image.py`, `sandbox/container.py` | Build the Dockerfile, the image tag and the `docker build` / `docker run` / cleanup commands (all pure) |
