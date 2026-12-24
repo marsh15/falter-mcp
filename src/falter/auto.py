@@ -43,7 +43,7 @@ from falter.evaluation import validation_budget
 from falter.executor import execute_case
 from falter.fixtures import FileFixture, diff_snapshots
 from falter.hygiene import listing_hash
-from falter.models import CheckResult, Outcome, TargetConfig
+from falter.models import Budgets, CheckResult, Outcome, TargetConfig
 from falter.probes.chain import LISTING_PREFIXES, derive_hints
 from falter.probes.escape import canary_seeds, escape_arguments, outside_root
 from falter.probes.plan import plan_probes, qualified_hints
@@ -159,6 +159,33 @@ async def _checked(
     return ProbeRecord(kind, reason, arguments, established, token=token)
 
 
+# The schema is the server's own data and need not be a valid one; SC001 judges it.
+_MALFORMED = (TypeError, AttributeError, KeyError, ValueError, ArithmeticError, RecursionError)
+
+
+def _plausible(schema: dict[str, Any]) -> Any:
+    """Arguments the schema should accept, or CannotSynthesize."""
+    # A schema with no type, properties or combinators accepts any object: an empty call.
+    constraints = ("type", "properties", "anyOf", "oneOf", "allOf", "$ref", "enum", "const")
+    return synthesize(schema) if any(key in schema for key in constraints) else {}
+
+
+def _takes_url(tool: dict[str, Any], hints: dict[str, Any], budgets: Budgets) -> bool:
+    """Will `_plan` have a URL parameter to probe? It may be one the schema only requires."""
+    schema = tool.get("inputSchema")
+    if not isinstance(schema, dict):
+        return False
+    if size_problem(schema, budgets.schema_bytes, budgets.schema_depth):
+        return False
+    try:
+        base = _plausible(schema)
+        if not isinstance(base, dict):
+            return False
+        return url_parameter(tool, {**base, **qualified_hints(tool, hints)}) is not None
+    except (CannotSynthesize, *_MALFORMED):
+        return False
+
+
 async def _plan(
     tool: dict[str, Any],
     target: TargetConfig,
@@ -180,23 +207,29 @@ async def _plan(
     if problem := size_problem(schema, budgets.schema_bytes, budgets.schema_depth):
         return [], f"the input schema was not read: {problem}"
     try:
-        # A schema with no type, properties or combinators accepts any object: an empty call.
-        unconstrained = not any(
-            key in schema
-            for key in ("type", "properties", "anyOf", "oneOf", "allOf", "$ref", "enum", "const")
-        )
-        base = {} if unconstrained else synthesize(schema)
+        base = _plausible(schema)
     except CannotSynthesize as exc:
         return [], f"no plausible valid input: {exc}"
     if not isinstance(base, dict):
         return [], "the input schema is not an object"
     records: list[ProbeRecord] = []
+    note = ""
     # A listed value the schema refuses must not cost the operator's hints.
     sources: list[tuple[dict[str, Any], dict[str, Any]]] = [(hints, listed), (hints, {}), ({}, {})]
     for given, found in [item for n, item in enumerate(sources) if item not in sources[:n]]:
+        probes = plan_probes(tool, [base], given, found)
+        # A default or a listed value that many parameters share can add up to gigabytes, and what
+        # is planned is also recorded.
+        if probes and (
+            problem := size_problem(probes[0].arguments, budgets.message_bytes, 64, "Arguments")
+        ):
+            # Calls the schema already refused say more than one that was too large to try.
+            note = note or f"no plausible valid input: {problem}"
+            continue
+        note = "the plausible valid input could not be established"
         records = [
             await _checked(tool, target, probe.kind, probe.reason, probe.arguments, deadline)
-            for probe in plan_probes(tool, [base], given, found)
+            for probe in probes
         ]
         if records and records[0].validation == "established":
             plausible = records[0].arguments
@@ -216,7 +249,7 @@ async def _plan(
                     )
                 )
             return _with_concurrency(planned), None
-    return records, "the plausible valid input could not be established"
+    return records, note
 
 
 async def _call_together(
@@ -428,15 +461,7 @@ async def _probe_tool(
         records, note = await _plan(tool, target, hints, listed, deadline, setup.fs_root, token)
     except TimeoutError:
         records, note = [], DEADLINE_NOTE
-    except (
-        TypeError,
-        AttributeError,
-        KeyError,
-        ValueError,
-        ArithmeticError,
-        RecursionError,
-    ) as exc:
-        # The schema is the server's own data and need not be a valid one; SC001 judges it.
+    except _MALFORMED as exc:
         records, note = [], f"the input schema is malformed: {type(exc).__name__}: {exc}"
     trace = ToolTrace(
         name=tool["name"],
@@ -599,9 +624,7 @@ async def _run_auto(
         distinct.setdefault(tool["name"], tool)
     tools, omitted = list(distinct.values())[:MAX_TOOLS], list(distinct.values())[MAX_TOOLS:]
     beacon: Canary | None = None
-    if sandbox is not None and any(
-        url_parameter(tool, qualified_hints(tool, given)) for tool in tools
-    ):
+    if sandbox is not None and any(_takes_url(tool, given, target.budgets) for tool in tools):
         # Some tool takes a URL, so outbound requests can be tested: start the canary network.
         beacon = await Canary.start(sandbox.scan_id)
         cleanup.push_async_callback(beacon.stop)

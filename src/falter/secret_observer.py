@@ -3,6 +3,7 @@
 import json
 import re
 from bisect import bisect_right
+from functools import cached_property
 from typing import Any
 
 from falter.errors import TargetError
@@ -111,8 +112,21 @@ class _Origins:
         return place
 
 
-def _spans(text: str, plain: str, value: str) -> list[tuple[int, int]]:
-    """Every place `value` occurs in `text`, as itself or with any of its characters escaped."""
+class _Text:
+    """A text to search for several values, with what is worked out about it only once."""
+
+    def __init__(self, text: str):
+        self.text = text
+        self.plain = _plain(text)
+
+    @cached_property
+    def origins(self) -> _Origins:
+        return _Origins(self.text)
+
+
+def _spans(searched: _Text, value: str) -> list[tuple[int, int]]:
+    """Every place `value` occurs in a text, as itself or with any of its characters escaped."""
+    text, plain = searched.text, searched.plain
     spans = []
     at = text.find(value)
     while at >= 0:
@@ -120,8 +134,8 @@ def _spans(text: str, plain: str, value: str) -> list[tuple[int, int]]:
         at = text.find(value, at + len(value))
     wanted = _plain(value)
     at = plain.find(wanted) if wanted and "\\" in text else -1
-    origins = _Origins(text) if at >= 0 else None
-    while at >= 0 and origins is not None:
+    while at >= 0:
+        origins = searched.origins
         start = origins.character(at)[0]
         end = origins.character(at + len(wanted) - 1)[1]
         if value[0] == "\\":
@@ -139,7 +153,7 @@ def _spans(text: str, plain: str, value: str) -> list[tuple[int, int]]:
         form, letters = mistaken
         at = plain.find(form)
         while at >= 0:
-            origins = origins or _Origins(text)
+            origins = searched.origins
             if origins.is_literal(at, letters):
                 start = origins.character(at)[1] - letters
                 end = origins.character(at + len(form) - 1)[1]
@@ -149,23 +163,25 @@ def _spans(text: str, plain: str, value: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _cut_off(text: str, plain: str, value: str) -> tuple[int, int] | None:
-    """The end of `text`, if it is the beginning of a value that a length limit cut off."""
+def _without_cut_escape(text: str) -> _Text:
+    """A text that a length limit cut, up to the escape the cut may have gone through."""
     cut = _CUT_ESCAPE.search(text, max(0, len(text) - 64))
-    if cut:
-        text = text[: cut.start()]
-        plain = _plain(text)
+    return _Text(text[: cut.start()] if cut else text)
+
+
+def _cut_off(searched: _Text, end: int, value: str) -> tuple[int, int] | None:
+    """The end of a text, if it is the beginning of a value that a length limit cut off."""
+    plain = searched.plain
     wanted = _plain(value)
-    if len(wanted) <= MIN_PARTIAL:
+    if len(wanted) < MIN_PARTIAL:
         return None
-    end = len(text) + (len(cut.group()) if cut else 0)
-    origins = None
     for form, letters in filter(None, ((wanted, 0), _after_backslash(wanted))):
         head = form[: MIN_PARTIAL - max(0, letters - 1)]
-        at = plain.find(head, max(0, len(plain) - len(form) + 1))
+        # The whole plain form can be there too: it does not show a backslash the value ends in.
+        at = plain.find(head, max(0, len(plain) - len(form)))
         while at >= 0:
             if form.startswith(plain[at:]):
-                origins = origins or _Origins(text)
+                origins = searched.origins
                 first, last = origins.character(at)
                 if not letters:
                     return first, end
@@ -182,8 +198,8 @@ def shortened(text: str, limit: int) -> str:
 
 def contains_value(text: str, values: list[str]) -> bool:
     """Is any whole value in `text`? The test for text that is refused, not redacted."""
-    plain = _plain(text)
-    return any(_spans(text, plain, value) for value in values if value)
+    searched = _Text(text)
+    return any(_spans(searched, value) for value in values if value)
 
 
 def redact_text(text: str, values: list[str], *, cut: bool = False) -> str:
@@ -199,11 +215,12 @@ def redact_text(text: str, values: list[str], *, cut: bool = False) -> str:
     # Output is often recorded line by line, and then no line holds the whole of a private key.
     lines = {line.strip() for value in present if "\n" in value for line in value.splitlines()}
     present |= {line for line in lines if len(line) >= MIN_LINE}
-    plain = _plain(text)
-    spans = [span for value in present for span in _spans(text, plain, value)]
-    if cut or text.endswith(CUT):
+    searched = _Text(text)
+    spans = [span for value in present for span in _spans(searched, value)]
+    if present and (cut or text.endswith(CUT)):
         kept = text.removesuffix(CUT)
-        spans += [s for value in present if (s := _cut_off(kept, _plain(kept), value))]
+        ending = _without_cut_escape(kept)
+        spans += [s for value in present if (s := _cut_off(ending, len(kept), value))]
     pieces = []
     done = 0
     for start, end in sorted(spans, key=lambda span: (span[0], -span[1])):
@@ -235,9 +252,9 @@ class SecretObserver:
         if waiting:
             # A character split between two chunks is whole again once the next one arrives.
             text = data.decode("utf-8", "surrogateescape")
-            plain = _plain(text)
+            searched = _Text(text)
             for source, value in waiting:
-                if _spans(text, plain, value):
+                if _spans(searched, value):
                     self._events.add((source, channel))
         self._carry[key] = data[-self._carry_limit :] if self._carry_limit else b""
 

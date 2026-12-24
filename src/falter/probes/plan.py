@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from falter.probes.classify import ParamClass, classify_parameter, classify_tool
-from falter.probes.shapes import parameters, unwrapped
+from falter.probes.shapes import declared_types, parameters, unwrapped
 
 ProbeKind = Literal[
     "valid", "missing-required", "wrong-type", "extra-property", "boundary-min", "boundary-max"
@@ -29,8 +29,7 @@ class Probe:
 
 
 def _type_of(schema: Any) -> str | None:
-    kind = schema.get("type") if isinstance(schema, dict) else None
-    kinds = kind if isinstance(kind, list) else [kind]
+    kinds = declared_types(schema) if isinstance(schema, dict) else []
     return next((item for item in kinds if item in _WRONG_VALUE), None)
 
 
@@ -138,13 +137,15 @@ def _boundaries(base: dict[str, Any], properties: dict[str, Any]) -> list[Probe]
             (upper, "boundary-max", "maximum"),
         ]
         for bound, place, word in edges:
+            if (low if place == "boundary-min" else high) is not None:
+                continue
             if isinstance(bound, bool) or not isinstance(bound, int | float):
                 continue
             value: Any = "a" * int(bound) if kind == "string" else bound
             probe = Probe(place, {**base, name: value}, f"{name} at its {word}")
-            if place == "boundary-min" and low is None:
+            if place == "boundary-min":
                 low = probe
-            if place == "boundary-max" and high is None:
+            else:
                 high = probe
     return [probe for probe in (low, high) if probe]
 

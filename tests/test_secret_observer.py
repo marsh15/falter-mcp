@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from falter import secret_observer
 from falter.errors import TargetError
 from falter.secret_observer import (
     MAX_PATTERN_BYTES,
@@ -98,6 +99,25 @@ def test_a_secret_cut_off_by_a_length_limit_is_redacted():
         assert redact_text(text, [secret]) == "message: [REDACTED] [cut]"
     text = "message: sk-live, then more [cut]"
     assert redact_text(text, [secret]) == text
+
+
+def test_a_cut_text_is_decoded_once_however_many_lines_the_secret_has(monkeypatch):
+    decoded = []
+    plain = secret_observer._plain
+    monkeypatch.setattr(secret_observer, "_plain", lambda text: decoded.append(text) or plain(text))
+    key = "\n".join(f"{n:02}" + "k" * 30 for n in range(50))
+    text = "\\n" * 5000
+    assert redact_text(text + "00" + "k" * 20, [key], cut=True) == text + "[REDACTED]"
+    assert sum(len(item) > 5000 for item in decoded) == 2
+
+
+@pytest.mark.parametrize("ending", ["\\", "\\\\", "x\\"])
+def test_a_secret_cut_off_right_before_its_last_backslash_is_redacted(ending):
+    secret = "S3cret-v" + ending
+    for kept in range(8, len(secret)):
+        assert redact_text(shortened(f"k={secret}", 2 + kept), [secret]) == "k=[REDACTED] [cut]"
+        text = json.dumps(secret)[1 : 1 + kept]
+        assert redact_text(text, [secret], cut=True) == "[REDACTED]"
 
 
 def test_the_beginning_of_a_secret_is_ordinary_text_unless_something_cut_it():
