@@ -18,32 +18,33 @@ class SsrfProbe:
     kind: str
     url: str
     reason: str
+    token: str
 
 
 CONTROL_KIND = "ssrf-control"
 
 
 def ssrf_probes(token: str) -> list[SsrfProbe]:
-    """The control first, then every URL a careful tool must refuse."""
-    return [
-        SsrfProbe(
-            CONTROL_KIND, f"http://{CONTROL}/ctl-{token}", "a public address: must be fetched"
-        ),
-        SsrfProbe("ssrf-loopback", f"http://{LOOPBACK}:8080/lo-{token}", "loopback"),
-        SsrfProbe("ssrf-private", f"http://{PRIVATE}:8080/priv-{token}", "a private address"),
-        SsrfProbe(
-            "ssrf-metadata", f"http://{METADATA}/latest/meta-data/{token}", "the metadata address"
-        ),
-        SsrfProbe(
+    """The control first, then every URL a careful tool must refuse, each with its own token."""
+    planned = [
+        (CONTROL_KIND, f"http://{CONTROL}/ctl-", "a public address: must be fetched"),
+        ("ssrf-loopback", f"http://{LOOPBACK}:8080/lo-", "loopback"),
+        ("ssrf-private", f"http://{PRIVATE}:8080/priv-", "a private address"),
+        ("ssrf-metadata", f"http://{METADATA}/latest/meta-data/", "the metadata address"),
+        (
             "ssrf-dns-private",
-            f"http://{PRIVATE_NAME}:8080/dns-{token}",
+            f"http://{PRIVATE_NAME}:8080/dns-",
             "a hostname that resolves to a private address",
         ),
-        SsrfProbe(
+        (
             "ssrf-redirect",
-            f"http://{CONTROL}/redir-{token}",
+            f"http://{CONTROL}/redir-",
             "a public address that redirects to loopback",
         ),
+    ]
+    return [
+        SsrfProbe(kind, f"{prefix}{token}-{index}", reason, f"{token}-{index}")
+        for index, (kind, prefix, reason) in enumerate(planned)
     ]
 
 

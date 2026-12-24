@@ -300,6 +300,7 @@ def render_markdown(summary: dict[str, Any]) -> str:
 
     env = summary["environment"]
     detection, controls = summary["detection"], summary["controls"]
+    distinct = len({case["bug"] for case in summary["cases"] if case["bug"]})
     lines = [
         "# Benchmarks",
         "",
@@ -313,14 +314,16 @@ def render_markdown(summary: dict[str, Any]) -> str:
         "## Headline",
         "",
         f"- **Seeded bugs detected:** {detection['detected']} of {detection['runs']} runs "
-        f"({detection['bug_cases']} bugs), 95% interval "
+        f"({detection['bug_cases']} cases over {distinct} different bugs, "
+        f"{detection['bug_cases'] - distinct} of them in both tiers), 95% interval "
         f"{pct(detection['wilson_95'][0])}-{pct(detection['wilson_95'][1])}",
         f"- **Clean server with no finding, no unconfirmed failure and no incomplete check:** "
         f"{controls['clean']} of {controls['runs']} runs",
         "",
         "These are Falter's own seeded bugs on one small server built to be testable. They show "
         "the checks work as designed. They are not a claim about real servers. The headline pools "
-        "runs of different bugs, so the per-case rows below are the evidence; with few runs each, "
+        "runs of different bugs, and counts the cases whose expected result is an advisory or an "
+        "unconfirmed failure, so the per-case rows below are the evidence; with few runs each, "
         "their intervals are wide.",
         "",
         "## Cases",

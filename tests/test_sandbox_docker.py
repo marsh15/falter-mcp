@@ -85,9 +85,20 @@ def scan(
         command += ["--bug", bug]
     sandbox = Sandbox(image=image, command=command, resources=resources or Resources())
     bundle = tmp_path / "bundle"
+    target = sandbox.target("reference", "auto")
+    # Starting a container can pass the default 30 seconds on a busy machine, and a scan then
+    # says "inconclusive". These tests are about the verdicts, so they wait for longer.
+    budgets = target.budgets.model_copy(
+        update={
+            "startup_seconds": 180,
+            "call_seconds": 90,
+            "scenario_seconds": 600,
+            "scan_seconds": 1800,
+        }
+    )
     result = asyncio.run(
         run_auto(
-            sandbox.target("reference", "auto"),
+            target.model_copy(update={"budgets": budgets}),
             bundle,
             setup=ScanSetup.model_validate(setup or SETUP),
             sandbox=sandbox,

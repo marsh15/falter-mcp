@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from falter.probes.classify import ParamClass, classify_parameter, classify_tool
+from falter.probes.shapes import parameters, unwrapped
 
 ProbeKind = Literal[
     "valid", "missing-required", "wrong-type", "extra-property", "boundary-min", "boundary-max"
@@ -63,10 +64,7 @@ def qualified_hints(tool: dict[str, Any], hints: dict[str, Any]) -> dict[str, An
     properties at all, or declares this parameter, so it cannot make a strictly described tool
     refuse the call.
     """
-    schema = tool.get("inputSchema")
-    properties = schema.get("properties") if isinstance(schema, dict) else None
-    if not isinstance(properties, dict):
-        properties = None
+    properties = parameters(tool.get("inputSchema"))
     prefix = f"{tool.get('name')}."
     chosen: dict[str, Any] = {}
     for key, value in hints.items():
@@ -84,16 +82,27 @@ def qualified_hints(tool: dict[str, Any], hints: dict[str, Any]) -> dict[str, An
 
 
 def apply_hints(
-    arguments: dict[str, Any], input_schema: dict[str, Any], hints: dict[str, Any]
+    arguments: dict[str, Any], input_schema: dict[str, Any], *sources: dict[str, Any]
 ) -> dict[str, Any]:
-    """Replace guessed values with recipe-supplied ones where the type fits."""
-    properties = input_schema.get("properties", {})
+    """Replace guessed values with supplied ones where the type fits.
+
+    An earlier source outranks a later one however each names the parameter: the operator's `url`
+    is used for a parameter `uri` even if a listing returned a `uri`.
+
+    An identifier the call does without is filled only by a hint with its own name: it is often a
+    filter or an idempotency key, and any other record's id there changes what the call does.
+    """
     classes = classify_tool(input_schema)
     chosen = dict(arguments)
-    for name, schema in properties.items():
-        value = _hint_for(name, classes.get(name, ParamClass.OTHER), hints, schema)
-        if value is not None:
-            chosen[name] = value
+    for name, schema in parameters(input_schema).items():
+        kind = classes.get(name, ParamClass.OTHER)
+        for hints in sources:
+            if kind is ParamClass.ID and name not in arguments and name not in hints:
+                continue
+            value = _hint_for(name, kind, hints, schema)
+            if value is not None:
+                chosen[name] = value
+                break
     return chosen
 
 
@@ -141,20 +150,26 @@ def _boundaries(base: dict[str, Any], properties: dict[str, Any]) -> list[Probe]
 
 
 def plan_probes(
-    tool: dict[str, Any], valid_cases: list[dict[str, Any]], hints: dict[str, Any]
+    tool: dict[str, Any],
+    valid_cases: list[dict[str, Any]],
+    hints: dict[str, Any],
+    listed: dict[str, Any] | None = None,
 ) -> list[Probe]:
     """One plausible call, then a few that should be rejected, then boundary calls.
+
+    `hints` are the operator's. `listed` are values an earlier tool returned, which rank below.
 
     `valid_cases` are generated arguments already checked against the schema. With none, the
     tool cannot be probed and the result is empty. Whether each invalid probe is really
     invalid is decided later by independent validation, so a wrong guess here is harmless.
     """
-    schema = tool.get("inputSchema", {})
-    properties = schema.get("properties", {}) if isinstance(schema, dict) else {}
+    declared = tool.get("inputSchema", {})
+    properties = parameters(declared)
+    schema = unwrapped(declared, declared)
     if not valid_cases and schema.get("required"):
         return []
     base = {
-        **apply_hints(valid_cases[0] if valid_cases else {}, schema, hints),
+        **apply_hints(valid_cases[0] if valid_cases else {}, declared, hints, listed or {}),
         **qualified_hints(tool, hints),
     }
     probes = [Probe("valid", base, "plausible valid call")]

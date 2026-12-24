@@ -1,7 +1,10 @@
+import base64
+
 import pytest
 
 from falter.probes.escape import (
     canary_seeds,
+    carries_secret,
     escape_arguments,
     escapes,
     outside_root,
@@ -137,3 +140,13 @@ def test_no_more_than_a_few_parameters_are_probed():
     tool = {"name": "t", "inputSchema": {"properties": props}}
     pairs = escape_arguments(tool, {name: "x" for name in props}, "/work/root")
     assert len(pairs) == 4
+
+
+@pytest.mark.parametrize("before", ["", "x", "xy", "xyz", "a longer header "])
+@pytest.mark.parametrize("encode", [base64.b64encode, base64.urlsafe_b64encode])
+def test_the_planted_secret_is_found_inside_base64_content(before, encode):
+    secret = "falter-canary-1f9c0d>?~"
+    blob = encode(f"{before}{secret} and more".encode()).decode()
+    assert carries_secret(f'{{"blob": "{blob}"}}', secret)
+    other = encode(f"{before}falter-canary-000000>?~ and more".encode()).decode()
+    assert not carries_secret(f'{{"blob": "{other}"}}', secret)

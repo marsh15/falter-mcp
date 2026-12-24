@@ -29,8 +29,8 @@ independent of what the target reports. [Container and canary design](adr/0003-d
 
 ## Results
 
-The recorded SDK benchmark detected 78 of 78 seeded-defect runs across 26 defects, with
-zero findings in six clean control runs. The historical benchmark detected CVE-2025-68144
+The recorded SDK benchmark detected 78 of 78 seeded-defect runs (26 cases over 23
+different defects), with zero findings in six clean control runs. The historical benchmark detected CVE-2025-68144
 in the affected `mcp-server-git` release 2025.11.25. Across the two historical server families,
 the expected vulnerability class appeared in all six affected-version runs and in none of the
 nine fixed-version runs. These measurements apply to the recorded fixtures and versions.

@@ -25,6 +25,7 @@ from falter.auto_checks import (
     REJECTED_KINDS,
     REPEAT_KIND,
     REQUIRED_CONFIRMATIONS,
+    SERIAL_KIND,
     UNEXERCISED_NOTE,
     ProbeRecord,
     ToolTrace,
@@ -37,7 +38,7 @@ from falter.auto_checks import (
     rerun_cleanup_checks,
 )
 from falter.contract_checks import validate_arguments
-from falter.errors import BudgetExceeded, RequestDeadlineExceeded, TargetError
+from falter.errors import BudgetExceeded, RequestDeadlineExceeded, TargetError, describe
 from falter.evaluation import validation_budget
 from falter.executor import execute_case
 from falter.fixtures import FileFixture, diff_snapshots
@@ -52,6 +53,7 @@ from falter.runner import assemble_result
 from falter.sandbox.canary import Canary, CanaryEvidenceError
 from falter.sandbox.recipe import Recipe, ScanSetup, Seed
 from falter.sandbox.runtime import ContainerReport, ContainerSession, Sandbox
+from falter.schema import size_problem
 from falter.transport import NativeSession
 
 MAX_TOOLS = 100
@@ -93,6 +95,25 @@ def _bind_work(value: Any, root: Path) -> Any:
     return value
 
 
+def _portable_hints(derived: dict[str, Any], root: Path) -> dict[str, Any]:
+    """Listed values a later tool can use, although every tool gets a fixture of its own.
+
+    A native server names files by where its own temporary fixture was, and that is gone by the
+    time the next tool runs. Those paths are written back as /work. Any other absolute path is
+    left out: it is a real file of whoever runs the scan, not something to hand to a tool.
+    """
+    portable = {}
+    for key, value in derived.items():
+        if isinstance(value, str):
+            for spelling in (str(root.resolve()), str(root)):
+                value = value.replace(spelling, "/work")
+            path = value.removeprefix("file://")
+            if path.startswith("/") and not _WORK.match(path):
+                continue
+        portable[key] = value
+    return portable
+
+
 def _with_repeat(records: list[ProbeRecord]) -> list[ProbeRecord]:
     """Repeat the plausible call: annotation checks compare it, and B007 needs it to be stable."""
     first = records[0]
@@ -101,68 +122,48 @@ def _with_repeat(records: list[ProbeRecord]) -> list[ProbeRecord]:
 
 
 def _with_concurrency(records: list[ProbeRecord]) -> list[ProbeRecord]:
-    """Last of all: the plausible call made several times at once."""
-    first = records[0]
+    """Last of all: the plausible call made several times at once.
+
+    The calls before it may have changed the answer for good reasons, so one more serial call
+    goes first to give the simultaneous ones something current to be compared with.
+    """
+    arguments = records[0].arguments
     reason = f"the plausible call, made {CONCURRENCY} times at once"
-    return [*records, ProbeRecord(CONCURRENT_KIND, reason, first.arguments, "established")]
+    return [
+        *records,
+        ProbeRecord(SERIAL_KIND, "the plausible call, on its own again", arguments, "established"),
+        ProbeRecord(CONCURRENT_KIND, reason, arguments, "established"),
+    ]
 
 
-async def _with_escapes(
+async def _checked(
     tool: dict[str, Any],
     target: TargetConfig,
-    records: list[ProbeRecord],
-    fs_root: str | None,
+    kind: str,
+    reason: str,
+    arguments: dict[str, Any],
     deadline: float,
-) -> list[ProbeRecord]:
-    """Add the calls that try to leave the declared root, for tools with a path parameter."""
-    if not fs_root:
-        return records
-    extra = []
-    for item, arguments in escape_arguments(tool, records[0].arguments, fs_root):
-        checked = await asyncio.to_thread(
-            validate_arguments,
-            tool,
-            arguments,
-            "auto",
-            validation_budget(target.budgets, deadline),
-            "valid",
-            target.schema_resources,
-        )
-        established = "established" if checked.outcome == Outcome.PASS else "unproven"
-        extra.append(ProbeRecord(item.kind, item.reason, arguments, established))
-    return [*records, *extra]
-
-
-async def _with_ssrf(
-    tool: dict[str, Any],
-    target: TargetConfig,
-    records: list[ProbeRecord],
-    token: str | None,
-    deadline: float,
-) -> list[ProbeRecord]:
-    """Add the outbound-request probes for a tool that takes a URL, when a canary is running."""
-    if not token:
-        return records
-    extra = []
-    for item, arguments in ssrf_arguments(tool, records[0].arguments, token):
-        checked = await asyncio.to_thread(
-            validate_arguments,
-            tool,
-            arguments,
-            "auto",
-            validation_budget(target.budgets, deadline),
-            "valid",
-            target.schema_resources,
-        )
-        established = "established" if checked.outcome == Outcome.PASS else "unproven"
-        extra.append(ProbeRecord(item.kind, item.reason, arguments, established, token=token))
-    return [*records, *extra]
+    token: str | None = None,
+) -> ProbeRecord:
+    """A planned call and whether an independent validator agrees with what it is meant to be."""
+    checked = await asyncio.to_thread(
+        validate_arguments,
+        tool,
+        arguments,
+        "auto",
+        validation_budget(target.budgets, deadline),
+        "invalid" if kind in REJECTED_KINDS else "valid",
+        target.schema_resources,
+    )
+    established = "established" if checked.outcome == Outcome.PASS else "unproven"
+    return ProbeRecord(kind, reason, arguments, established, token=token)
 
 
 async def _plan(
     tool: dict[str, Any],
     target: TargetConfig,
     hints: dict[str, Any],
+    listed: dict[str, Any],
     deadline: float,
     fs_root: str | None = None,
     ssrf_token: str | None = None,
@@ -175,6 +176,9 @@ async def _plan(
     schema = tool.get("inputSchema")
     if not isinstance(schema, dict):
         return [], "the tool has no input schema"
+    budgets = target.budgets
+    if problem := size_problem(schema, budgets.schema_bytes, budgets.schema_depth):
+        return [], f"the input schema was not read: {problem}"
     try:
         # A schema with no type, properties or combinators accepts any object: an empty call.
         unconstrained = not any(
@@ -187,24 +191,30 @@ async def _plan(
     if not isinstance(base, dict):
         return [], "the input schema is not an object"
     records: list[ProbeRecord] = []
-    for chosen in (hints, {}):
-        records = []
-        for probe in plan_probes(tool, [base], chosen):
-            mode = "invalid" if probe.kind in REJECTED_KINDS else "valid"
-            checked = await asyncio.to_thread(
-                validate_arguments,
-                tool,
-                probe.arguments,
-                "auto",
-                validation_budget(target.budgets, deadline),
-                mode,
-                target.schema_resources,
-            )
-            established = "established" if checked.outcome == Outcome.PASS else "unproven"
-            records.append(ProbeRecord(probe.kind, probe.reason, probe.arguments, established))
+    # A listed value the schema refuses must not cost the operator's hints.
+    sources: list[tuple[dict[str, Any], dict[str, Any]]] = [(hints, listed), (hints, {}), ({}, {})]
+    for given, found in [item for n, item in enumerate(sources) if item not in sources[:n]]:
+        records = [
+            await _checked(tool, target, probe.kind, probe.reason, probe.arguments, deadline)
+            for probe in plan_probes(tool, [base], given, found)
+        ]
         if records and records[0].validation == "established":
-            planned = await _with_escapes(tool, target, _with_repeat(records), fs_root, deadline)
-            planned = await _with_ssrf(tool, target, planned, ssrf_token, deadline)
+            plausible = records[0].arguments
+            planned = _with_repeat(records)
+            # Calls that try to leave the declared root, for tools that take a path or text.
+            for escape, arguments in escape_arguments(tool, plausible, fs_root) if fs_root else []:
+                planned.append(
+                    await _checked(tool, target, escape.kind, escape.reason, arguments, deadline)
+                )
+            # Outbound requests, for a tool that takes a URL, when a canary is running.
+            for item, arguments in (
+                ssrf_arguments(tool, plausible, ssrf_token) if ssrf_token else []
+            ):
+                planned.append(
+                    await _checked(
+                        tool, target, item.kind, item.reason, arguments, deadline, item.token
+                    )
+                )
             return _with_concurrency(planned), None
     return records, "the plausible valid input could not be established"
 
@@ -291,6 +301,9 @@ async def _run_session(
                     trace.listing_hash = listing_hash(await session.list_tools())
                     trace.seed_paths = sorted(fixture.snapshot())
                     seen = _planted(session)
+                    # Bundles up to 0.1.2 gave all probes of a tool one token.
+                    tokens = [record.token for record in records if record.token]
+                    marks: dict[int, int] = {}
                     trace.startup_leaks = [{"source": s, "channel": c} for s, c in sorted(seen)]
                     for record in records:
                         if record.validation != "established":
@@ -312,15 +325,18 @@ async def _run_session(
                                 target.schema_resources,
                             )
                             if checked.outcome != Outcome.PASS:
-                                raise TargetError(
-                                    "could not establish the contract for fixture-bound arguments"
-                                )
+                                if record.kind == "valid":
+                                    raise TargetError(
+                                        "could not establish the contract for fixture-bound "
+                                        "arguments"
+                                    )
+                                # The fixture's own path can be longer than a parameter allows.
+                                # That rules out this call, not the ones after it.
+                                record.validation = "unproven"
+                                continue
+                        if beacon is not None and record.token:
+                            marks[id(record)] = len(beacon.hits_with(record.token))
                         before = fixture.snapshot()
-                        marked = (
-                            len(beacon.hits_with(record.token))
-                            if beacon is not None and record.token
-                            else 0
-                        )
                         record.sent = True
                         if record.kind == CONCURRENT_KIND:
                             record.outcomes = await _call_together(session, name, arguments)
@@ -341,7 +357,7 @@ async def _run_session(
                         if beacon is not None and record.token:
                             # The canary's log reaches the host through a mount; let it settle.
                             await asyncio.sleep(0.3)
-                            record.canary_hits = beacon.hits_with(record.token)[marked:]
+                            record.canary_hits = beacon.hits_with(record.token)[marks[id(record)] :]
                         after = fixture.snapshot()
                         record.state_changed = after != before
                         record.changes, record.changes_omitted = _bounded_changes(
@@ -355,15 +371,27 @@ async def _run_session(
                         seen = now
                         if record.kind == "valid" and record.response:
                             derived = derive_hints(name, record.response.get("structuredContent"))
+                            if not sandbox:
+                                derived = _portable_hints(derived, fixture.root)
                         if not record.responsive:
                             break
+                    for record in records:
+                        # A request can reach the log after its own call was read. A token no
+                        # other probe has lets a last look still credit the right one.
+                        if (
+                            beacon is not None
+                            and record.token
+                            and record.sent
+                            and tokens.count(record.token) == 1
+                        ):
+                            record.canary_hits = beacon.hits_with(record.token)[marks[id(record)] :]
         except (TargetError, TimeoutError, OSError, ValueError) as exc:
             if isinstance(exc, CanaryEvidenceError):
                 trace.canary_error = str(exc)
-            note = f"{UNEXERCISED_NOTE}: {type(exc).__name__}: {exc}"
+            note = f"{UNEXERCISED_NOTE}: {type(exc).__name__}: {describe(exc)}"
         except Exception as exc:
             # One tool's session must not take the rest of the scan's evidence with it.
-            note = f"{HARNESS_NOTE}: {type(exc).__name__}: {exc}"
+            note = f"{HARNESS_NOTE}: {type(exc).__name__}: {describe(exc)}"
         if isinstance(session, ContainerSession) and session.report is not None:
             trace.container = session.report.as_dict()
             for record in records:
@@ -385,7 +413,7 @@ async def _probe_tool(
     target: TargetConfig,
     tool: dict[str, Any],
     setup: ScanSetup,
-    hints: dict[str, Any],
+    listed: dict[str, Any],
     deadline: float,
     canary: str | None = None,
     credentials: dict[str, str] | None = None,
@@ -396,10 +424,18 @@ async def _probe_tool(
     token = f"falter-ssrf-{secrets.token_hex(6)}" if beacon else None
     try:
         # Planning starts schema workers, so it is held to the scan deadline like the calls.
-        records, note = await _plan(tool, target, hints, deadline, setup.fs_root, token)
+        hints = dict(setup.seed_hints)
+        records, note = await _plan(tool, target, hints, listed, deadline, setup.fs_root, token)
     except TimeoutError:
         records, note = [], DEADLINE_NOTE
-    except (TypeError, AttributeError, KeyError, ArithmeticError) as exc:
+    except (
+        TypeError,
+        AttributeError,
+        KeyError,
+        ValueError,
+        ArithmeticError,
+        RecursionError,
+    ) as exc:
         # The schema is the server's own data and need not be a valid one; SC001 judges it.
         records, note = [], f"the input schema is malformed: {type(exc).__name__}: {exc}"
     trace = ToolTrace(
@@ -557,8 +593,11 @@ async def _run_auto(
     inspection = await execute_case(target, None, None, {}, deadline, 0, 0, factory, seed)
     rpc_used, capture_used = inspection.rpc_calls, inspection.captured_bytes
     evidence = list(inspection.evidence)
-    tools = inspection.trace.tools[:MAX_TOOLS]
-    omitted = inspection.trace.tools[MAX_TOOLS:]
+    # A call names its tool, so a name listed twice (SC006 notes it) is one tool to call.
+    distinct: dict[str, dict[str, Any]] = {}
+    for tool in inspection.trace.tools:
+        distinct.setdefault(tool["name"], tool)
+    tools, omitted = list(distinct.values())[:MAX_TOOLS], list(distinct.values())[MAX_TOOLS:]
     beacon: Canary | None = None
     if sandbox is not None and any(
         url_parameter(tool, qualified_hints(tool, given)) for tool in tools
@@ -576,7 +615,7 @@ async def _run_auto(
             target,
             tool,
             effective,
-            {**given, **chained},
+            chained,
             deadline,
             canary,
             credentials,

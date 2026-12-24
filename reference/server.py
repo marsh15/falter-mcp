@@ -11,6 +11,7 @@ import json
 import os
 import socket
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -123,6 +124,10 @@ def _state_path() -> Path:
     return Path(os.environ["FALTER_FIXTURE"]) / "state.json"
 
 
+# The SDK runs these tools in threads, and a write empties the file before filling it.
+_state_lock = threading.Lock()
+
+
 def _load() -> dict[str, Any]:
     return json.loads(_state_path().read_text())
 
@@ -156,22 +161,24 @@ def write_note(text: str) -> Written:
 @app.tool()
 def add_record(id: str, operation_id: str | None = None) -> Added:
     """Add a record. A repeated operation_id must not add it twice."""
-    state = _load()
-    if "lose-record" in active:
-        state["records"] = []
-    repeated = operation_id is not None and operation_id in state["operations"]
-    if not repeated or "duplicate-effect" in active:
-        state["records"].append({"id": id})
-    if operation_id is not None and not repeated:
-        state["operations"].append(operation_id)
-    _state_path().write_text(json.dumps(state))
+    with _state_lock:
+        state = _load()
+        if "lose-record" in active:
+            state["records"] = []
+        repeated = operation_id is not None and operation_id in state["operations"]
+        if not repeated or "duplicate-effect" in active:
+            state["records"].append({"id": id})
+        if operation_id is not None and not repeated:
+            state["operations"].append(operation_id)
+        _state_path().write_text(json.dumps(state))
     return Added(count=len(state["records"]))
 
 
 @app.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def list_records(limit: int, cursor: str | None = None) -> Page:
     """Return one page of records and the cursor for the next page."""
-    records = _load()["records"]
+    with _state_lock:
+        records = _load()["records"]
     if "readonly-writes" in active:
         log = Path(os.environ["FALTER_FIXTURE"]) / "listed.log"
         log.write_text((log.read_text() if log.exists() else "") + "listed\n")

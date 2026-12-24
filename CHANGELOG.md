@@ -1,5 +1,65 @@
 # Changelog
 
+## Unreleased
+
+A second full audit, checked against servers that are unusual but correct or wrong in an unusual
+way. `tests/test_quirky_servers.py` holds one of each.
+
+### Verdicts
+- Parameters declared through a local `$ref`, or as `X | null` the way Pydantic and Zod write
+  optional ones, are recognised, also when the `$ref` steps into a list. Path, URL and wrong-type
+  probes used to skip them silently.
+- `seed_hints` outrank the values an earlier listing tool returned, whichever way each names the
+  parameter, and a listed value the schema refuses no longer discards them. An `id` value no longer
+  fills an optional identifier, which may be an idempotency key.
+- **SA001** sees requests made with any HTTP method, not only GET and HEAD, gives every probe its
+  own token, and counts a request that reaches the log late.
+- **SA002** finds the planted secret inside base64 content. An unanswered escape makes the result
+  inconclusive, and a pass lists the escapes that could not be sent. A write outside the root that
+  accepted calls make too, as to a log, is no longer taken for an escape, but it is listed.
+- **SC003** is inconclusive when a refused call changed only what accepted calls also change outside
+  the declared root: Falter cannot tell a log from the tool's real state. It was a failure.
+- **B007** compares with one more serial call made right before the simultaneous ones, so an answer
+  the earlier probes changed is not reported as a race.
+- **B005** treats an error reply to the liveness listing as a sign of life.
+- **P005** fails on a malformed reply to the unknown method. It ended the session before.
+- **SC001** judges the tools after a listing page the SDK refused, and fails a schema that is not a
+  JSON object without a harness error.
+- **SA006** no longer flags the England, Scotland and Wales flag emoji.
+- A scenario for a tool name listed twice is blocked, and the automatic tier probes the first.
+
+### Evidence and secrets
+- Redaction and SA003/OP001 recognise a secret however a JSON encoder escaped it, including JSON
+  inside JSON. Redaction also hides a secret cut off by a length limit and the long lines of a
+  multi-line one, and a secret of eight characters or more returned as a JSON number. Matching takes
+  linear time on hostile text.
+- Validation errors no longer quote the server's reply, which could hold most of a secret, and the
+  SDK's own log no longer prints one to the terminal.
+- A run too large for its bundle leaves out raw traffic instead of failing without a bundle.
+- Bundles are strict JSON: a NaN or infinity a server sent is quoted.
+- `replay --reevaluate` names the verdicts that rest on redacted content and exits 2 for them, where
+  it used to call them different.
+- `repro` runs the canary for every finding of a tool that had outbound-request probes.
+
+### Robustness
+- Stopping a server no longer waits on pipes held by a process that left its group, nor crashes on
+  macOS when the process group is already gone.
+- A truncated HTTP reply, an unbounded or non-finite number in a schema, a very long `$ref` chain
+  and a very deeply nested fixture file are judged where they occur.
+- A long error message, or a schema whose parameters all share one large definition, can no longer
+  hold up the scan past its deadline or fill the memory. A schema over its size or depth budget is
+  not read at all, and the coverage note says so.
+- `${fixture}` resolves to the same path the server is given.
+- Errors about configuration files name the file and what is wrong with it.
+
+### Reference server
+- `add_record` takes a lock. Simultaneous calls could read the state file while another was writing
+  it, and B007 sometimes said so about the clean control on a busy machine.
+
+### Documentation
+- P003 and P004 also apply over Streamable HTTP. `state_paths` is accepted but not used yet. The SDK
+  benchmark's 26 cases cover 23 different defects.
+
 ## 0.1.2 · 2026-12-22
 
 - **B005** no longer blames a sandboxed server that was killed with SIGKILL when Docker omits

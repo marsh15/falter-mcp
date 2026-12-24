@@ -138,7 +138,8 @@ async def execute_case(
                         else []
                     )
                     trace.tools = tools
-                    names = {tool["name"] for tool in tools}
+                    listed = [tool["name"] for tool in tools]
+                    names = set(listed)
                     tools_inspected.update(names)
                     if scenario is None:
                         if isinstance(session, NativeSession):
@@ -155,6 +156,18 @@ async def execute_case(
                         )
                         results.append(blocked)
                         trace.gate = blocked.model_dump(mode="json")
+                    elif ambiguous := sorted(
+                        {call.tool for call in calls if listed.count(call.tool) > 1}
+                    ):
+                        blocked = make_check(
+                            result_id,
+                            Outcome.BLOCKED,
+                            "Approved tool name is listed more than once, so its contract is "
+                            "ambiguous",
+                            tools=ambiguous,
+                        )
+                        results.append(blocked)
+                        trace.gate = blocked.model_dump(mode="json")
                     else:
                         prepared = []
                         # Validate the entire approved sequence before any side effect.
@@ -162,7 +175,7 @@ async def execute_case(
                             tool = next(tool for tool in tools if tool["name"] == call.tool)
                             arguments = _bind(
                                 call.arguments,
-                                fixture.root,
+                                fixture.root.resolve(),  # As in the FALTER_FIXTURE it gets.
                                 backend.url if backend else None,
                                 bindings,
                             )

@@ -1,8 +1,11 @@
 """Private local replay bundles; hashes cover named local files, not dependencies."""
 
+import errno
 import hashlib
 import json
+import math
 import os
+import re
 import stat
 from importlib.metadata import version
 from pathlib import Path
@@ -12,11 +15,12 @@ from pydantic import BaseModel
 
 from falter import __version__
 from falter.models import Profile, TargetConfig
-from falter.secret_observer import redact_text
+from falter.secret_observer import MIN_PARTIAL, contains_value, redact_text
 
 MAX_BUNDLE_BYTES = 64 * 1024 * 1024
 TRACED_BUNDLE = {"replay.json", "result.json", "trace.json"}
 MAX_COMMAND_FILE_BYTES = 256 * 1024 * 1024
+_NUMBER = re.compile(r"[0-9.eE+-]+")
 
 
 def digest(data: bytes) -> str:
@@ -27,10 +31,16 @@ def _read_regular(path: Path, limit: int, *, nofollow: bool = True) -> bytes:
     flags = os.O_RDONLY | os.O_NONBLOCK
     if nofollow:
         flags |= os.O_NOFOLLOW
-    fd = os.open(path, flags)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        if nofollow and exc.errno == errno.ELOOP:
+            raise ValueError(f"expected a regular file, not a symbolic link: {path}") from exc
+        raise
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise ValueError(f"expected a regular file: {path}")
     with os.fdopen(fd, "rb") as source:
-        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
-            raise ValueError(f"expected a regular file: {path.name}")
         data = source.read(limit + 1)
     if len(data) > limit:
         raise ValueError(f"file exceeds byte budget: {path.name}")
@@ -54,14 +64,31 @@ def command_hashes(target: TargetConfig) -> dict[str, str]:
     return hashes
 
 
+def _numeric(secrets: list[str]) -> list[str]:
+    """The secrets a JSON number could contain.
+
+    Short ones are left alone: a mapped `1` or `8080` would take exit codes and counts with it.
+    """
+    return [item for item in secrets if len(item) >= MIN_PARTIAL and _NUMBER.fullmatch(item)]
+
+
 def redact(value: Any, secrets: list[str]) -> Any:
-    if isinstance(value, str):
-        return redact_text(value, secrets)
-    if isinstance(value, list):
-        return [redact(item, secrets) for item in value]
-    if isinstance(value, dict):
-        return {redact(key, secrets): redact(item, secrets) for key, item in value.items()}
-    return value
+    numeric = _numeric(secrets)
+
+    def hide(value: Any) -> Any:
+        if isinstance(value, str):
+            return redact_text(value, secrets)
+        if isinstance(value, list):
+            return [hide(item) for item in value]
+        if isinstance(value, dict):
+            return {hide(key): hide(item) for key, item in value.items()}
+        if numeric and isinstance(value, int | float) and not isinstance(value, bool):
+            written = json.dumps(value)
+            kept = redact_text(written, numeric)
+            return value if kept == written else kept
+        return value
+
+    return hide(value)
 
 
 def _record(value: dict[str, Any], secrets: list[str], *fixed: str) -> dict[str, Any]:
@@ -158,7 +185,11 @@ def _config_contains_secret(value: Any, secrets: list[str]) -> bool:
         )
     if isinstance(value, (list, tuple)):
         return any(_config_contains_secret(item, secrets) for item in value)
-    return bool(redact(value, secrets) != value)
+    if isinstance(value, dict):
+        return any(_config_contains_secret([key, item], secrets) for key, item in value.items())
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return contains_value(json.dumps(value), _numeric(secrets))
+    return isinstance(value, str) and contains_value(value, secrets)
 
 
 def secret_values(target: TargetConfig) -> list[str]:
@@ -206,6 +237,37 @@ def controller_identity() -> dict[str, Any]:
     }
 
 
+def _finite(value: Any) -> Any:
+    """JSON has no NaN or infinity. A server that sent one is quoted rather than copied."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return json.dumps(value)
+    if isinstance(value, dict):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_finite(item) for item in value]
+    return value
+
+
+def _encoded(value: Any, *, compact: bool = False) -> bytes:
+    options: dict[str, Any] = {"indent": None if compact else 2, "ensure_ascii": not compact}
+    try:
+        text = json.dumps(value, allow_nan=False, **options)
+    except ValueError:
+        text = json.dumps(_finite(value), allow_nan=False, **options)
+    # Only a lone surrogate cannot be written as UTF-8, and its backslash form is valid JSON.
+    return (text + "\n").encode("utf-8", "backslashreplace")
+
+
+def _without_raw(evidence: dict[str, Any]) -> dict[str, Any]:
+    """Session evidence without the raw protocol traffic, saying how much was left out."""
+    raw = {"messages", "responses"} & evidence.keys()
+    return {
+        **{key: value for key, value in evidence.items() if key not in raw},
+        **{key: [] for key in raw},
+        "raw_omitted": sum(len(evidence[key]) for key in raw),
+    }
+
+
 def write_bundle(
     directory: Path,
     target: TargetConfig,
@@ -231,10 +293,13 @@ def write_bundle(
     documents = {"replay.json": replay, "result.json": result}
     if trace is not None:
         documents["trace.json"] = _trace_record(trace, secrets) if secrets else trace
-    payloads = {
-        name: (json.dumps(value, indent=2, ensure_ascii=True) + "\n").encode()
-        for name, value in documents.items()
-    }
+    payloads = {name: _encoded(value) for name, value in documents.items()}
+    if sum(map(len, payloads.values())) > MAX_BUNDLE_BYTES:
+        # What a server said is kept up to three times and grows when escaped. The verdicts and
+        # the trace behind them matter more than the raw copy, so that copy goes first.
+        result = {**result, "evidence": [_without_raw(item) for item in result["evidence"]]}
+        documents["result.json"] = result
+        payloads = {name: _encoded(value, compact=True) for name, value in documents.items()}
     manifest = {"schema_version": "1", "sha256": {n: digest(b) for n, b in payloads.items()}}
     payloads["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode()
     if sum(map(len, payloads.values())) > MAX_BUNDLE_BYTES:
@@ -252,6 +317,8 @@ def _parse(data: bytes, name: str) -> Any:
         return json.loads(data)
     except RecursionError as exc:
         raise ValueError(f"JSON is nested too deeply: {name}") from exc
+    except ValueError as exc:
+        raise ValueError(f"{name} is not valid JSON: {exc}") from exc
 
 
 def read_json(path: Path, limit: int = MAX_BUNDLE_BYTES) -> Any:

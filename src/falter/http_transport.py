@@ -1,6 +1,7 @@
 """Bounded SDK streamable HTTP transport for explicitly trusted endpoints."""
 
 import asyncio
+import codecs
 import json
 import os
 from collections.abc import AsyncIterator, Iterator
@@ -13,6 +14,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 
+from falter.errors import describe
 from falter.models import TargetConfig
 from falter.protocol import BudgetExceeded, TargetError
 from falter.secret_observer import SecretObserver, redact_text
@@ -51,20 +53,26 @@ class _Stream(httpx2.AsyncByteStream):
         self.capture = capture
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
-        async for chunk in self.inner:
-            self.owner._observer.feed("stdout", chunk, stream=self)
-            self.size += len(chunk)
-            remaining = max(0, self.owner.target.budgets.capture_bytes - self.owner._bytes)
-            self.capture.extend(chunk[:remaining])
-            self.owner._bytes += len(chunk)
-            if (
-                self.size > self.limit
-                or self.owner._bytes > self.owner.target.budgets.capture_bytes
-            ):
-                error = BudgetExceeded("HTTP response byte budget exceeded")
-                self.owner._fail(error)
-                raise httpx2.StreamError(str(error))
-            yield chunk
+        try:
+            async for chunk in self.inner:
+                self.owner._observer.feed("stdout", chunk, stream=self)
+                self.size += len(chunk)
+                remaining = max(0, self.owner.target.budgets.capture_bytes - self.owner._bytes)
+                self.capture.extend(chunk[:remaining])
+                self.owner._bytes += len(chunk)
+                if (
+                    self.size > self.limit
+                    or self.owner._bytes > self.owner.target.budgets.capture_bytes
+                ):
+                    exceeded = BudgetExceeded("HTTP response byte budget exceeded")
+                    self.owner._fail(exceeded)
+                    raise httpx2.StreamError(str(exceeded))
+                yield chunk
+        except httpx2.HTTPError as exc:
+            # The endpoint broke off its reply. The SDK reports a stream error as one failed
+            # request, but lets any other kind end the whole session as a task group error. It is
+            # not ours to end either: the SDK's own listening stream may time out or be dropped.
+            raise httpx2.StreamError(f"HTTP response failed: {exc}") from exc
 
     async def aclose(self) -> None:
         await self.inner.aclose()
@@ -157,7 +165,13 @@ class HttpSession:
             "responses": [
                 {
                     "status": response["status"],
-                    "body": self._redact(bytes(response["body"]).decode("utf-8", errors="replace")),
+                    # The byte budget or the endpoint may have ended it anywhere, even inside a
+                    # character. That one is left out: a replacement would hide a cut-off secret.
+                    "body": redact_text(
+                        codecs.getincrementaldecoder("utf-8")("replace").decode(response["body"]),
+                        self._secrets,
+                        cut=True,
+                    ),
                 }
                 for response in self._responses
             ],
@@ -231,7 +245,7 @@ class HttpSession:
             try:
                 return task.result()
             except Exception as exc:
-                raise TargetError(self._redact(f"target request failed: {exc}")) from exc
+                raise TargetError(self._redact(f"target request failed: {describe(exc)}")) from exc
         finally:
             if not task.done():
                 task.cancel()

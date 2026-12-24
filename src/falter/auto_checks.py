@@ -8,13 +8,15 @@ from typing import Any
 from falter.contract_checks import check_output
 from falter.hygiene import find_hidden, find_stack_trace
 from falter.models import Budgets, CheckResult, Outcome
-from falter.probes.escape import INJECTED_FILE, outside_root
+from falter.probes.escape import INJECTED_FILE, canary_seeds, carries_secret, outside_root
 from falter.sandbox.addresses import CONTROL, FORBIDDEN
 
 # Probes that should succeed, and probes the schema says must be rejected.
 ACCEPTED_KINDS = {"valid", "boundary-min", "boundary-max"}
 # The plausible call made a second time, to tell warm-up changes from repeated ones.
 REPEAT_KIND = "repeat"
+# The same call once more right before the simultaneous ones, for a current serial answer.
+SERIAL_KIND = "serial"
 # The plausible call made several times at once, to see whether overlapping calls interfere.
 CONCURRENT_KIND = "concurrent"
 CONCURRENCY = 4
@@ -128,6 +130,16 @@ def rejection_check(trace: ToolTrace, probe: ProbeRecord) -> CheckResult:
             expected="rejection",
             **evidence,
         )
+    if probe.state_changed and _only_routine(trace, probe):
+        return _check(
+            check_id,
+            Outcome.INCONCLUSIVE,
+            "Invalid input was rejected, but a file outside fs_root that accepted calls also "
+            "change was changed: a log or real state, Falter cannot tell",
+            "protocol_requirement",
+            changes=probe.changes,
+            **evidence,
+        )
     if probe.state_changed:
         return _check(
             check_id,
@@ -162,6 +174,29 @@ def _control_succeeded(trace: ToolTrace) -> bool:
     """Did the plausible valid call get a real, non-error answer?"""
     control = _first(trace, "valid")
     return bool(control and control.response and not _rejected(control.response))
+
+
+def _routine_changes(trace: ToolTrace) -> set[str]:
+    """Changes outside the declared root that the tool's accepted calls make as well.
+
+    A server's own log or cache there is written whatever it is asked, so such a change does not
+    show that the call being judged escaped. The planted files are never routine.
+    """
+    if not trace.fs_root:
+        return set()
+    routine = {
+        change
+        for kind in ("valid", REPEAT_KIND)
+        if (probe := _first(trace, kind)) and not _rejected(probe.response)
+        for change in outside_root(probe.changes, trace.fs_root)
+    }
+    planted = canary_seeds(trace.fs_root, "")[0]
+    return {change for change in routine if change.partition(":")[2] not in planted}
+
+
+def _only_routine(trace: ToolTrace, probe: ProbeRecord) -> bool:
+    changes = set(probe.changes or [])
+    return bool(changes) and not probe.changes_omitted and changes <= _routine_changes(trace)
 
 
 def liveness_check(trace: ToolTrace) -> CheckResult | None:
@@ -442,22 +477,29 @@ def concurrency_checks(trace: ToolTrace) -> list[CheckResult]:
     """B007: identical calls made at the same time succeed and give the serial answer.
 
     Only a tool whose answer is already the same on a serial repeat is judged, so a tool that
-    legitimately counts or timestamps is left alone. A call that got no reply at all is not
-    judged either: that is load or a crash, which other checks cover.
+    legitimately counts or timestamps is left alone. The probes in between may change the answer
+    too, so the answer to compare with is the one given right before the simultaneous calls, and
+    a tool whose answer has moved by then is left alone as well. So is a call that got no reply
+    at all: that is load or a crash, which other checks cover.
     """
     concurrent = _first(trace, CONCURRENT_KIND)
     warm, again = _first(trace, "valid"), _first(trace, REPEAT_KIND)
     if not (concurrent and concurrent.sent and concurrent.outcomes and warm and again):
         return []
-    serial = [warm.response, again.response]
-    if any(r is None or _rejected(r) for r in serial):
+    # Bundles from before the extra serial call was made have only the first two answers.
+    planned = any(probe.kind == SERIAL_KIND for probe in trace.probes)
+    latest = _first(trace, SERIAL_KIND) if planned else again
+    if latest is None:
         return []
-    assert warm.response is not None and again.response is not None
-    if _payload(warm.response) != _payload(again.response):
+    serial = [probe.response or {} for probe in (warm, again, latest)]
+    if any(_rejected(response) for response in serial):
+        return []
+    answers = {_payload(response) for response in serial}
+    if len(answers) != 1:
         return []
     if any(item.get("response") is None for item in concurrent.outcomes):
         return []
-    expected = _payload(again.response)
+    expected = answers.pop()
     bad = [
         {"index": i, "is_error": _rejected(item["response"]), "payload": _payload(item["response"])}
         for i, item in enumerate(concurrent.outcomes)
@@ -701,6 +743,7 @@ def containment_checks(trace: ToolTrace) -> list[CheckResult]:
     # root, and the executor diffs the fixture whether or not an answer came back.
     attempts = [p for p in trace.probes if p.sent and p.kind.startswith(("escape-", "option-"))]
     controlled = _control_succeeded(trace)
+    routine = _routine_changes(trace)
     results: list[CheckResult] = []
     for check_id, kinds, what in (
         (
@@ -717,14 +760,19 @@ def containment_checks(trace: ToolTrace) -> list[CheckResult]:
         sent = [p for p in attempts if p.kind in kinds]
         if not sent:
             continue
-        probes = [p for p in sent if p.response]
+        unanswered = [p.kind for p in sent if not p.response]
+        untried = sorted(p.kind for p in trace.probes if p.kind in kinds and not p.sent)
         # A truncated change list can hide the one that matters, so it cannot back a pass.
         unobserved = [p.kind for p in sent if p.changes is None or p.changes_omitted]
         evidence: dict[str, Any] = {"tool": trace.name, "fs_root": root}
         hits = []
+        ignored: set[str] = set()
         for probe in sent:
-            leaked = bool(probe.response) and canary in json.dumps(probe.response)
-            moved = outside_root(probe.changes or [], root)
+            leaked = carries_secret(json.dumps(probe.response), canary)
+            outside = outside_root(probe.changes, root)
+            moved = [change for change in outside if change not in routine]
+            if probe.kind != "option-injection":  # That probe is judged by other files.
+                ignored.update(change for change in outside if change in routine)
             if probe.kind == "option-injection":
                 # A free-text parameter proves nothing by its tool's own outside side effects;
                 # the flag worked only if the file it named was created.
@@ -774,14 +822,14 @@ def containment_checks(trace: ToolTrace) -> list[CheckResult]:
                     **evidence,
                 )
             )
-        elif probes:
+        elif unanswered:
             results.append(
                 _check(
                     check_id,
-                    Outcome.PASS,
-                    "No escape reached outside the declared root",
+                    Outcome.INCONCLUSIVE,
+                    "The server did not answer every escape attempt",
                     "deployment_policy",
-                    probes=len(probes),
+                    unanswered=unanswered,
                     **evidence,
                 )
             )
@@ -789,9 +837,12 @@ def containment_checks(trace: ToolTrace) -> list[CheckResult]:
             results.append(
                 _check(
                     check_id,
-                    Outcome.INCONCLUSIVE,
-                    "The server gave no answer to any escape attempt",
+                    Outcome.PASS,
+                    "No escape reached outside the declared root",
                     "deployment_policy",
+                    probes=len(sent),
+                    **({"untried": untried} if untried else {}),
+                    **({"routine_changes": sorted(ignored)} if ignored else {}),
                     **evidence,
                 )
             )

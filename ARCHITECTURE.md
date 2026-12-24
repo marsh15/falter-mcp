@@ -38,8 +38,8 @@ reports) reads a bundle and checks its hashes first.
 | | `executor.py` | One case: start the server, collect what happens into a `CaseTrace`, then hand it to evaluation |
 | | `transport.py`, `http_transport.py`, `protocol.py` | Native stdio and HTTP sessions, era negotiation (`auto`), calls, bounded capture |
 | | `fixtures.py`, `http_fixture.py`, `observations.py` | Temporary fixtures, fingerprints (`snapshot`, `diff_snapshots`), reading declared state |
-| | `secret_observer.py` | Spots planted values in output streams without keeping them |
-| | `errors.py` | `TargetError`, `BudgetExceeded` and `SandboxError`, shared without importing a transport or the sandbox |
+| | `secret_observer.py` | Spots secret values in output streams without keeping them, and redacts them; both compare text with its JSON escapes undone |
+| | `errors.py` | `TargetError`, `BudgetExceeded` and `SandboxError`, shared without importing a transport or the sandbox; `describe`, an error message without quoted input |
 | Judging | `evaluation.py` | `CaseTrace`, and `evaluate_case`: turns a recorded case into checks. Pure with respect to the server |
 | | `behavior_checks.py`, `contract_checks.py`, `pagination.py`, `sensitive_checks.py`, `schema.py` | Verdict logic for B001-B003, SC001-SC003, SA003/OP001 in profile runs |
 | | `wire.py` | Raw-message checks the SDK would paper over: P003/P004 result fields, P005 unknown method, SC006 tool names |
@@ -47,6 +47,7 @@ reports) reads a bundle and checks its hashes first.
 | | `findings.py`, `policy.py` | Failures become findings with a stable fingerprint; outcomes become an exit code |
 | Auto tier | `auto.py` | `run_auto`: plan, run one fresh server per tool, judge, confirm, write the bundle |
 | | `auto_checks.py` | `ToolTrace`, `ProbeRecord`, and the pure verdicts: SC002, SC003, B004, B005, SA002, SA003, SA004, SA007, B007, OP001, OP003, plus `apply_confirmation` and `coverage` |
+| | `probes/shapes.py` | What a parameter's schema says once local references and `X \| null` are unwrapped; every planner module reads parameters through it |
 | | `probes/synth.py` | Builds one plausible argument set from a schema (deterministic, no hypothesis) |
 | | `probes/ssrf.py` | The five outbound-request probes and the control call, for a tool with a URL parameter |
 | | `probes/classify.py`, `plan.py`, `chain.py`, `escape.py` | Parameter classes; which probes to make; ids reused from list results; escape payloads and canary seeds |
@@ -75,8 +76,9 @@ It is the main test subject and the source of the benchmark.
    P001/P002, SC001 and P006 checks.
 3. Tools are ordered so listing and search tools come first; their results feed later tools.
 4. For each tool, `_plan` builds probes: `synthesize` a plausible call, apply hints, ask
-   `plan_probes` for the rejected-input and boundary calls, add a repeat call and four
-   simultaneous ones, and add escape calls when `fs_root` is set. Every probe is
+   `plan_probes` for the rejected-input and boundary calls, add a repeat call, add escape
+   calls when `fs_root` is set and outbound requests when a canary runs, and finish with one more
+   serial call and four simultaneous ones. Every probe is
    checked by `validate_arguments`, an independent validator, and only established probes are
    ever sent.
 5. `_run_session` starts a **fresh server process (or container) and fixture** for the tool and sends the
@@ -134,7 +136,7 @@ Defined in `registry.py`; `falter checks` lists them.
 | B005 | auto | policy | the server keeps answering after every probe |
 | SA002, SA007 | auto | policy | path escapes against a declared root; option-looking values in the path and free-text parameters that create a file outside it |
 | SA003, OP001 | profile, auto | policy | a forbidden or planted credential in output or in logs |
-| B007 | auto | policy | four simultaneous identical calls give the answer of one serial call, for tools whose serial repeat is stable |
+| B007 | auto | policy | four simultaneous identical calls give the answer of the serial call right before them, for tools whose serial answers all agree |
 | OP003 | auto | policy | the server is still running two seconds after its input closed at the end of a clean session |
 | SA004 | auto | declared | read-only and non-destructive claims match behavior |
 | SA001 | auto, sandbox | policy | a URL parameter makes the server request a loopback, private or metadata address, directly, through a hostname or through a redirect |

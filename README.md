@@ -11,7 +11,7 @@ then saves a private evidence bundle for review and replay.
 
 The recorded historical benchmark detected **CVE-2025-68144** in
 `mcp-server-git` 2025.11.25. The recorded SDK benchmark detected **78 of 78 seeded-defect runs**
-across 26 defects and reported zero findings in six clean control runs.
+(26 cases over 23 different defects) and reported zero findings in six clean control runs.
 
 [Historical benchmark](docs/benchmarks/historical.md) · [SDK benchmark](BENCHMARKS.md) ·
 [Live sample report](https://marsh15.github.io/falter-mcp/sample-report.html) · [Download HTML](docs/sample-report.html) · [Portfolio case study](docs/case-study.md)

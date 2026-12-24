@@ -1,6 +1,7 @@
 """Judge a stored run again from its recorded trace, without starting any target."""
 
 import asyncio
+import json
 import time
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ from falter.http_fixture import FixtureError
 from falter.hygiene import listing_hash
 from falter.models import CheckResult, Profile, TargetConfig
 from falter.protocol import TargetError
+from falter.secret_observer import REDACTED
 from falter.wire import protocol_checks
 
 # These depend on the live stdout and stderr streams, which a trace does not keep.
@@ -144,11 +146,22 @@ async def reevaluate(bundle: Path) -> dict[str, Any]:
         ]
         if old != new
     ]
+    # Redaction can change whether a value satisfies its schema. A verdict that rests on content
+    # the bundle no longer holds cannot be judged again: neither identical nor different.
+    redacted = [
+        item
+        for item in differing
+        if (target.env or target.headers)
+        and item["stored"]
+        and REDACTED in json.dumps(item["stored"])
+    ]
+    differing = [item for item in differing if item not in redacted]
     return {
-        "checks": len(kept),
+        "checks": len(kept) - len(redacted),
         "not_reevaluated": skipped,
         "differences": differing,
-        "identical": not differing,
+        "undecided": [item["check_id"] for item in redacted],
+        "identical": not differing and not redacted,
     }
 
 

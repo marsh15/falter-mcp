@@ -1,0 +1,147 @@
+"""Parameters keep their meaning however a schema generator spells their type."""
+
+import asyncio
+import sys
+import time
+
+import pytest
+
+from falter import auto
+from falter.models import TargetConfig
+from falter.probes.classify import ParamClass, classify_tool
+from falter.probes.plan import plan_probes
+from falter.probes.shapes import local_reference, parameters, unwrapped
+from falter.probes.ssrf import url_parameter
+from falter.probes.synth import CannotSynthesize, synthesize
+
+TEXT = {"type": "string"}
+SHAPES = [
+    TEXT,
+    {"type": ["string", "null"]},
+    {"anyOf": [TEXT, {"type": "null"}], "default": None},
+    {"oneOf": [{"type": "null"}, TEXT]},
+    {"allOf": [TEXT]},
+    {"$ref": "#/$defs/Text"},
+    {"anyOf": [{"$ref": "#/$defs/Text"}, {"type": "null"}], "title": "Path"},
+]
+
+
+def tool(shape, name="path", **extra):
+    schema = {"type": "object", "properties": {name: shape}, "$defs": {"Text": TEXT}, **extra}
+    return {"name": "t", "inputSchema": schema}
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_an_optional_or_referenced_parameter_is_classified_and_hinted(shape):
+    assert classify_tool(tool(shape)["inputSchema"]) == {"path": ParamClass.PATH}
+    assert url_parameter(tool(shape, "url")) == "url"
+    assert plan_probes(tool(shape), [{}], {"path": "root/a.txt"})[0].arguments == {
+        "path": "/work/root/a.txt"
+    }
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_referenced_parameter_gets_a_wrong_type_probe(shape):
+    kinds = {probe.kind for probe in plan_probes(tool(shape), [{"path": "a"}], {})}
+    assert "wrong-type" in kinds
+
+
+def test_a_choice_between_real_types_is_not_guessed_at():
+    either = {"anyOf": [TEXT, {"type": "integer"}]}
+    assert parameters(tool(either)["inputSchema"]) == {"path": either}
+
+
+def test_what_is_written_beside_a_wrapper_is_kept():
+    shape = {"$ref": "#/$defs/Text", "description": "path to the report"}
+    assert unwrapped(shape, tool(shape)["inputSchema"])["description"] == "path to the report"
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [{"$ref": "#/$defs/a", "$defs": {"a": {"$ref": "#/$defs/a"}}}, {"$ref": 5}, True, None, []],
+)
+def test_circular_and_unusable_schemas_have_no_parameters(schema):
+    assert parameters(schema) == {}
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        {"minimum": float("inf")},
+        {"minimum": float("nan")},
+        {"exclusiveMinimum": int("9" * 4300)},
+        {"multipleOf": float("inf")},
+    ],
+)
+@pytest.mark.parametrize("kind", ["integer", "number"])
+def test_a_bound_no_argument_could_meet_is_refused(kind, number):
+    with pytest.raises(CannotSynthesize):
+        synthesize({"type": kind, **number})
+
+
+@pytest.mark.parametrize("shape", [TEXT, {"anyOf": [TEXT, {"type": "null"}]}])
+def test_a_listed_id_does_not_fill_an_optional_identifier(shape):
+    schema = {
+        "type": "object",
+        "properties": {"id": TEXT, "operation_id": shape},
+        "required": ["id"],
+    }
+    planned = plan_probes({"name": "t", "inputSchema": schema}, [{"id": "a"}], {"id": "zz"})
+    assert planned[0].arguments == {"id": "zz"}
+    named = {"id": "zz", "operation_id": "op"}
+    planned = plan_probes({"name": "t", "inputSchema": schema}, [{"id": "a"}], named)
+    assert planned[0].arguments == named
+
+
+@pytest.mark.parametrize("reference", ["#/properties/a/anyOf/0", "#/%24defs/Text"])
+def test_a_reference_can_step_into_a_list_or_be_percent_encoded(reference):
+    first = {"a": {"anyOf": [TEXT, {"type": "null"}]}, "path": {"$ref": reference}}
+    schema = {"type": "object", "properties": first, "$defs": {"Text": TEXT}}
+    assert classify_tool(schema)["path"] == ParamClass.PATH
+
+
+@pytest.mark.parametrize("index", ["2", "-1", "x", "9" * 5000, "\u00b2"])
+def test_a_reference_to_a_missing_list_item_names_nothing(index):
+    assert local_reference(f"#/anyOf/{index}", {"anyOf": [TEXT, TEXT]}) is None
+
+
+def test_parameters_sharing_one_large_definition_do_not_multiply_its_size():
+    large = {"anyOf": [{"type": "null"}] * 20_000 + [TEXT], **{f"k{n}": n for n in range(5000)}}
+    shared = {f"p{n}": {"$ref": "#/$defs/Large"} for n in range(4000)}
+    started = time.process_time()
+    found = parameters({"type": "object", "properties": shared, "$defs": {"Large": large}})
+    assert found["p3999"]["type"] == "string"
+    assert time.process_time() - started < 2
+
+
+def test_a_chain_of_references_is_followed_only_so_far_in_any_order():
+    chain = {f"d{n}": {"$ref": f"#/$defs/d{n + 1}"} for n in range(40)} | {"d40": TEXT}
+    near, far = {"$ref": "#/$defs/d20"}, {"$ref": "#/$defs/d0"}
+    for properties in ({"near": near, "far": far}, {"far": far, "near": near}):
+        found = parameters({"properties": properties, "$defs": chain})
+        assert found["near"] == TEXT and found["far"] == {}
+
+
+def test_titles_beside_a_shared_reference_do_not_copy_the_whole_definition():
+    large = {**TEXT, "maxLength": 9, **{f"k{n}": n for n in range(10_000)}}
+    shared = {f"p{n}": {"$ref": "#/$defs/L", "description": f"d{n}"} for n in range(4000)}
+    found = parameters({"type": "object", "properties": shared, "$defs": {"L": large}})
+    assert found["p7"] == {**TEXT, "maxLength": 9, "description": "d7"}
+
+
+def test_a_schema_over_its_byte_budget_is_not_read_for_planning(monkeypatch):
+    target = TargetConfig(
+        schema_version="1",
+        id="t",
+        command=[sys.executable],
+        maintainer_owned=True,
+        protocol_revision="auto",
+        transport="stdio",
+        execution="native",
+        identity="t@1",
+        budgets={"schema_bytes": 200},
+    )
+    monkeypatch.setattr(auto, "plan_probes", lambda *_: pytest.fail("the schema was read"))
+    listed = tool({**TEXT, "description": "x" * 200})
+    records, note = asyncio.run(auto._plan(listed, target, {}, {}, time.monotonic() + 30))
+    assert records == [] and note == "the input schema was not read: Schema byte budget exceeded"

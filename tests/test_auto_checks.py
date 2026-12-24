@@ -749,3 +749,58 @@ def test_a_non_destructive_tool_that_removes_nothing_gets_a_verdict():
     assert judged(changes=[], changes_omitted=1) == {}
     assert judged(changes=None) == {}
     assert judged(changes=[], seed=()) == {}
+
+
+def test_a_containment_pass_needs_an_answer_to_every_attempt():
+    from falter.auto_checks import containment_checks
+
+    silent = escape("escape-symlink", None)
+    silent.response = None
+    [check] = containment_checks(contained(probe(response=OK), escape("escape-dotdot"), silent))
+    assert check.outcome == Outcome.INCONCLUSIVE
+    assert check.evidence["unanswered"] == ["escape-symlink"]
+
+
+def test_a_containment_pass_names_the_attempts_that_were_never_made():
+    from falter.auto_checks import containment_checks
+
+    skipped = probe("escape-symlink", sent=False, validation="unproven")
+    [check] = containment_checks(contained(probe(response=OK), escape("escape-dotdot"), skipped))
+    assert check.outcome == Outcome.PASS and check.evidence["untried"] == ["escape-symlink"]
+
+
+def test_a_log_every_call_writes_is_not_an_escape_but_planted_files_always_are():
+    from falter.auto_checks import containment_checks
+
+    normal = probe(response=OK, changes=["modified:access.log"])
+    logged = escape("escape-dotdot", None, ["modified:access.log"])
+    [check] = containment_checks(contained(normal, logged))
+    assert check.outcome == Outcome.PASS
+    assert check.evidence["routine_changes"] == ["modified:access.log"]
+
+    also = escape("escape-dotdot", None, ["modified:access.log", "added:root-sibling/new.txt"])
+    [check] = containment_checks(contained(normal, also))
+    assert check.evidence["first"]["outside_changes"] == ["added:root-sibling/new.txt"]
+
+    # Even a tool that normally rewrites a planted file is not excused for it.
+    planted = "modified:falter-outside.txt"
+    careless = probe(response=OK, changes=[planted])
+    [check] = containment_checks(contained(careless, escape("escape-dotdot", None, [planted])))
+    assert check.outcome == Outcome.FAIL
+
+
+def test_a_refused_call_that_changed_what_accepted_calls_change_is_left_undecided():
+    normal = probe(response=OK, changes=["modified:app.db"])
+    refused = probe("wrong-type", response=REFUSED, state_changed=True)
+    refused.changes = ["modified:app.db"]
+    # A log or the tool's real state: neither a pass nor a finding.
+    check = rejection_check(contained(normal, refused), refused)
+    assert check.outcome == Outcome.INCONCLUSIVE
+    assert check.evidence["changes"] == ["modified:app.db"]
+    for changes, omitted in (
+        (["removed:app.db"], 0),
+        (["modified:app.db", "added:root/new.txt"], 0),
+        (["modified:app.db"], 3),
+    ):
+        refused.changes, refused.changes_omitted = changes, omitted
+        assert rejection_check(contained(normal, refused), refused).outcome == Outcome.FAIL
