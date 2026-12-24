@@ -137,13 +137,15 @@ def _boundaries(base: dict[str, Any], properties: dict[str, Any]) -> list[Probe]
             (upper, "boundary-max", "maximum"),
         ]
         for bound, place, word in edges:
+            if (low if place == "boundary-min" else high) is not None:
+                continue
             if isinstance(bound, bool) or not isinstance(bound, int | float):
                 continue
             value: Any = "a" * int(bound) if kind == "string" else bound
             probe = Probe(place, {**base, name: value}, f"{name} at its {word}")
-            if place == "boundary-min" and low is None:
+            if place == "boundary-min":
                 low = probe
-            if place == "boundary-max" and high is None:
+            else:
                 high = probe
     return [probe for probe in (low, high) if probe]
 

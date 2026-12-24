@@ -181,8 +181,12 @@ def _check_size(value: Any, max_bytes: int, max_depth: int, label: str) -> str |
             for child in children:
                 if isinstance(child, (dict, list)):
                     stack.append((child, depth + 1))
+                elif isinstance(child, str):
+                    least += len(child)
                 else:
-                    least += len(child) if isinstance(child, str) else 1
+                    # An integer can have thousands of digits: at least 3 for every 10 bits.
+                    digits = child.bit_length() * 3 // 10 if isinstance(child, int) else 0
+                    least += max(1, digits)
             if least > max_bytes:
                 return f"{label} byte budget exceeded"
         encoded = json.dumps(value, ensure_ascii=True, allow_nan=False).encode()

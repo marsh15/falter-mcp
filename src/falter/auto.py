@@ -159,13 +159,31 @@ async def _checked(
     return ProbeRecord(kind, reason, arguments, established, token=token)
 
 
-def _needs_canary(tools: list[dict[str, Any]], hints: dict[str, Any], budgets: Budgets) -> bool:
-    """Does a tool that will be probed take a URL? A schema over budget is not read here either."""
-    return any(
-        url_parameter(tool, qualified_hints(tool, hints))
-        for tool in tools
-        if not size_problem(tool.get("inputSchema"), budgets.schema_bytes, budgets.schema_depth)
-    )
+# The schema is the server's own data and need not be a valid one; SC001 judges it.
+_MALFORMED = (TypeError, AttributeError, KeyError, ValueError, ArithmeticError, RecursionError)
+
+
+def _plausible(schema: dict[str, Any]) -> Any:
+    """Arguments the schema should accept, or CannotSynthesize."""
+    # A schema with no type, properties or combinators accepts any object: an empty call.
+    constraints = ("type", "properties", "anyOf", "oneOf", "allOf", "$ref", "enum", "const")
+    return synthesize(schema) if any(key in schema for key in constraints) else {}
+
+
+def _takes_url(tool: dict[str, Any], hints: dict[str, Any], budgets: Budgets) -> bool:
+    """Will `_plan` have a URL parameter to probe? It may be one the schema only requires."""
+    schema = tool.get("inputSchema")
+    if not isinstance(schema, dict):
+        return False
+    if size_problem(schema, budgets.schema_bytes, budgets.schema_depth):
+        return False
+    try:
+        base = _plausible(schema)
+        if not isinstance(base, dict):
+            return False
+        return url_parameter(tool, {**base, **qualified_hints(tool, hints)}) is not None
+    except (CannotSynthesize, *_MALFORMED):
+        return False
 
 
 async def _plan(
@@ -189,12 +207,7 @@ async def _plan(
     if problem := size_problem(schema, budgets.schema_bytes, budgets.schema_depth):
         return [], f"the input schema was not read: {problem}"
     try:
-        # A schema with no type, properties or combinators accepts any object: an empty call.
-        unconstrained = not any(
-            key in schema
-            for key in ("type", "properties", "anyOf", "oneOf", "allOf", "$ref", "enum", "const")
-        )
-        base = {} if unconstrained else synthesize(schema)
+        base = _plausible(schema)
     except CannotSynthesize as exc:
         return [], f"no plausible valid input: {exc}"
     if not isinstance(base, dict):
@@ -210,7 +223,8 @@ async def _plan(
         if probes and (
             problem := size_problem(probes[0].arguments, budgets.message_bytes, 64, "Arguments")
         ):
-            records, note = [], f"no plausible valid input: {problem}"
+            # Calls the schema already refused say more than one that was too large to try.
+            note = note or f"no plausible valid input: {problem}"
             continue
         note = "the plausible valid input could not be established"
         records = [
@@ -447,15 +461,7 @@ async def _probe_tool(
         records, note = await _plan(tool, target, hints, listed, deadline, setup.fs_root, token)
     except TimeoutError:
         records, note = [], DEADLINE_NOTE
-    except (
-        TypeError,
-        AttributeError,
-        KeyError,
-        ValueError,
-        ArithmeticError,
-        RecursionError,
-    ) as exc:
-        # The schema is the server's own data and need not be a valid one; SC001 judges it.
+    except _MALFORMED as exc:
         records, note = [], f"the input schema is malformed: {type(exc).__name__}: {exc}"
     trace = ToolTrace(
         name=tool["name"],
@@ -618,7 +624,7 @@ async def _run_auto(
         distinct.setdefault(tool["name"], tool)
     tools, omitted = list(distinct.values())[:MAX_TOOLS], list(distinct.values())[MAX_TOOLS:]
     beacon: Canary | None = None
-    if sandbox is not None and _needs_canary(tools, given, target.budgets):
+    if sandbox is not None and any(_takes_url(tool, given, target.budgets) for tool in tools):
         # Some tool takes a URL, so outbound requests can be tested: start the canary network.
         beacon = await Canary.start(sandbox.scan_id)
         cleanup.push_async_callback(beacon.stop)

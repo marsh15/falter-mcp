@@ -138,6 +138,7 @@ SHARED = {
     "reference": {"anyOf": [{"$ref": "#/" + "%61" * 40_000}, TEXT]},
     "default": {**TEXT, "default": "x" * 120_000},
     "default-list": {"type": "array", "default": [1] * 40_000},
+    "default-numbers": {"type": "array", "default": [int("9" * 4000)] * 30},
     "default-empty-lists": {"type": "array", "default": [[]] * 30_000},
 }
 
@@ -179,6 +180,27 @@ def test_planning_reads_what_parameters_share_in_bounded_time(shape, monkeypatch
     assert len(records) < 10 and (not records or "default" not in shape)
 
 
+def test_a_long_chain_of_references_is_looked_up_once():
+    # Every name is 1300 letters, spelled as percent codes: 3900 characters to decode for each hop.
+    names = [f"{n:02}" + "a" * 1300 for n in range(32)]
+    spelled = ["#/$defs/" + "".join(f"%{ord(char):02x}" for char in name) for name in names]
+    defs = {name: {"$ref": after} for name, after in zip(names, spelled[1:], strict=False)}
+    properties = {f"p{n}": {"$ref": spelled[0]} for n in range(1000)}
+    schema = {
+        "type": "object",
+        "properties": properties,
+        "required": [*properties, *["p0"] * 9000],
+        "$defs": defs | {names[-1]: TEXT},
+    }
+    started = time.process_time()
+    assert synthesize(schema) == dict.fromkeys(properties, "a")
+    assert time.process_time() - started < 3
+
+
+def test_a_branch_with_an_unusable_reference_is_passed_over():
+    assert synthesize({"anyOf": [{"$ref": ["#/x"]}, {"$ref": "#/none"}, TEXT]}) == "a"
+
+
 def test_null_branches_passed_over_count_towards_the_synthesis_budget():
     assert synthesize({"anyOf": [{"type": "null"}] * 1000 + [TEXT]}) == "a"
     with pytest.raises(CannotSynthesize):
@@ -198,10 +220,57 @@ def test_a_listed_value_too_large_to_repeat_costs_only_itself(monkeypatch):
     assert note is None and records[0].arguments == {"path": "a"}
 
 
-def test_only_a_tool_that_can_be_probed_asks_for_the_canary_network():
+def test_a_refused_hint_is_not_forgotten_when_the_next_attempt_is_too_large(monkeypatch):
+    async def refused(tool, target, kind, reason, arguments, *_):
+        return auto.ProbeRecord(kind, reason, arguments, "unproven")
+
+    monkeypatch.setattr(auto, "_checked", refused)
+    names = [f"path_{n}" for n in range(12)]
+    schema = {
+        "type": "object",
+        "properties": {name: {"$ref": "#/$defs/L"} for name in names},
+        "required": names,
+        "$defs": {"L": {**TEXT, "default": "x" * 200_000, "maxLength": 3}},
+    }
+    records, note = asyncio.run(
+        auto._plan({"name": "t", "inputSchema": schema}, make_target(), {"path": "/w"}, {}, 0)
+    )
+    assert records[0].arguments == dict.fromkeys(names, "/w")
+    assert note == "the plausible valid input could not be established"
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "object", "properties": {"url": TEXT}},
+        {"type": "object", "required": ["url"]},
+        {"anyOf": [{"type": "object", "properties": {"url": TEXT}, "required": ["url"]}]},
+        {"type": "object", "default": {"url": "http://example.com/"}},
+        {"type": "object", "properties": {"id": TEXT}, "required": ["id"]},
+        {"type": "object", "properties": {"url": TEXT, "id": {"pattern": "x"}}, "required": ["id"]},
+        {"type": "object", "properties": {"url": TEXT}, "required": [[]]},
+        {"type": "string", "default": "url"},
+        {},
+        None,
+    ],
+)
+def test_the_canary_network_is_started_exactly_for_tools_that_get_url_probes(schema, monkeypatch):
+    async def proven(tool, target, kind, reason, arguments, deadline, token=None):
+        return auto.ProbeRecord(kind, reason, arguments, "established", token=token)
+
+    monkeypatch.setattr(auto, "_checked", proven)
+    target, listed = make_target(), {"name": "t", "inputSchema": schema}
+    try:
+        records, _ = asyncio.run(auto._plan(listed, target, {}, {}, 0, None, "token"))
+    except TypeError:
+        records = []
+    assert auto._takes_url(listed, {}, target.budgets) == any(record.token for record in records)
+
+
+def test_a_schema_over_its_byte_budget_does_not_start_the_canary_network():
     wanted = tool({**TEXT, "description": "x" * 200}, "url")
-    assert auto._needs_canary([wanted], {}, make_target().budgets)
-    assert not auto._needs_canary([wanted], {}, make_target(schema_bytes=200).budgets)
+    assert auto._takes_url(wanted, {}, make_target().budgets)
+    assert not auto._takes_url(wanted, {}, make_target(schema_bytes=200).budgets)
 
 
 def test_a_schema_over_its_byte_budget_is_not_read_for_planning(monkeypatch):

@@ -4,6 +4,7 @@ This does not need to be clever. Every call it produces is checked against the s
 independent validator before it is sent, so a wrong guess only means the tool is not probed.
 """
 
+from dataclasses import dataclass, field
 from typing import Any
 
 from falter.probes.shapes import MAX_REFERENCE_HOPS, declared_types, local_reference
@@ -34,16 +35,35 @@ class CannotSynthesize(Exception):
     """The schema uses a shape this simple builder does not handle."""
 
 
-def _resolve(schema: dict[str, Any], root: dict[str, Any], seen: tuple[str, ...]) -> dict[str, Any]:
+@dataclass
+class _Work:
+    """What one call may still build, and the references it has already looked up."""
+
+    nodes: int = MAX_NODES
+    found: dict[str, dict[str, Any] | None] = field(default_factory=dict)
+
+    def charge(self) -> None:
+        self.nodes -= 1
+        if self.nodes < 0:
+            raise CannotSynthesize("the schema expands beyond the synthesis budget")
+
+
+def _resolve(
+    schema: dict[str, Any], root: dict[str, Any], seen: tuple[str, ...], work: _Work
+) -> dict[str, Any]:
     reference = schema.get("$ref")
     if reference is None:
         return schema
     if reference in seen or len(seen) >= MAX_REFERENCE_HOPS:
         raise CannotSynthesize("recursive or too deeply chained $ref")
-    node = local_reference(reference, root)
+    if not isinstance(reference, str):
+        raise CannotSynthesize("unsupported $ref")
+    if reference not in work.found:
+        work.found[reference] = local_reference(reference, root)
+    node = work.found[reference]
     if node is None:
         raise CannotSynthesize("unsupported or unresolvable $ref")
-    return _resolve(node, root, (*seen, reference))
+    return _resolve(node, root, (*seen, reference), work)
 
 
 def _bound(schema: dict[str, Any], keyword: str) -> int | float | None:
@@ -86,7 +106,7 @@ def synthesize(
     schema: Any, root: dict[str, Any] | None = None, depth: int = 0, seen: tuple[str, ...] = ()
 ) -> Any:
     """Return a value that should satisfy `schema`, or raise CannotSynthesize."""
-    return _synthesize(schema, root, depth, seen, [MAX_NODES])
+    return _synthesize(schema, root, depth, seen, _Work())
 
 
 def _synthesize(
@@ -94,18 +114,16 @@ def _synthesize(
     root: dict[str, Any] | None,
     depth: int,
     seen: tuple[str, ...],
-    budget: list[int],
+    work: _Work,
 ) -> Any:
     # Charged before anything is built, so a schema that expands too far stops early.
-    budget[0] -= 1
-    if budget[0] < 0:
-        raise CannotSynthesize("the schema expands beyond the synthesis budget")
+    work.charge()
     if schema is True or schema == {}:
         return "a"
     if not isinstance(schema, dict) or depth > MAX_DEPTH:
         raise CannotSynthesize("unsupported schema")
     root = root if root is not None else schema
-    schema = _resolve(schema, root, seen)
+    schema = _resolve(schema, root, seen, work)
     for keyword in ("const", "default"):
         if keyword in schema:
             return schema[keyword]
@@ -116,17 +134,15 @@ def _synthesize(
         if isinstance(branches, list) and branches:
             for branch in branches:
                 if isinstance(branch, dict) and branch.get("type") == "null":
-                    budget[0] -= 1  # Passing it over takes time as well.
-                    if budget[0] < 0:
-                        break
+                    work.charge()  # Passing it over takes time as well.
                     continue
                 try:
-                    return _synthesize(branch, root, depth + 1, seen, budget)
+                    return _synthesize(branch, root, depth + 1, seen, work)
                 except CannotSynthesize:
                     continue
             raise CannotSynthesize(f"no usable {keyword} branch")
     if isinstance(schema.get("allOf"), list) and len(schema["allOf"]) == 1:
-        return _synthesize(schema["allOf"][0], root, depth + 1, seen, budget)
+        return _synthesize(schema["allOf"][0], root, depth + 1, seen, work)
     kind = schema.get("type")
     if isinstance(kind, list):
         kind = next((item for item in declared_types(schema) if item != "null"), None)
@@ -138,8 +154,8 @@ def _synthesize(
         if not isinstance(properties, dict) or not isinstance(required, list):
             raise CannotSynthesize("unsupported object schema")
         return {
-            name: _synthesize(properties.get(name, True), root, depth + 1, seen, budget)
-            for name in required
+            name: _synthesize(properties.get(name, True), root, depth + 1, seen, work)
+            for name in dict.fromkeys(required)
         }
     if kind == "string":
         return _string(schema)
@@ -154,5 +170,5 @@ def _synthesize(
         if not isinstance(count, int) or isinstance(count, bool) or count > MAX_REPEAT:
             raise CannotSynthesize("unsupported array length")
         item = schema.get("items", True)
-        return [_synthesize(item, root, depth + 1, seen, budget) for _ in range(count)]
+        return [_synthesize(item, root, depth + 1, seen, work) for _ in range(count)]
     raise CannotSynthesize("unsupported type")
