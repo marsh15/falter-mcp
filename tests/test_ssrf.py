@@ -158,3 +158,9 @@ def test_evidence_lost_later_does_not_excuse_a_request_already_logged():
     leaky = probe("ssrf-loopback", [hit(LOOPBACK, "/lo-T")])
     [check] = ssrf_checks(trace(CONTROL_OK, leaky, probe("ssrf-redirect", None)))
     assert check.outcome == Outcome.FAIL
+
+
+def test_every_probe_has_a_token_of_its_own():
+    probes = ssrf_probes("T")
+    assert len({probe.token for probe in probes}) == len(probes)
+    assert all(probe.url.endswith(probe.token) for probe in probes)

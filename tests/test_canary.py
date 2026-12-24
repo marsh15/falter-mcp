@@ -1,13 +1,17 @@
 import asyncio
+import http.client
+import http.server
 import json
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 import pytest
 
 from falter.sandbox import canary as canary_module
+from falter.sandbox import canary_server
 from falter.sandbox.canary import (
     CONTROL,
     FORBIDDEN,
@@ -215,3 +219,23 @@ def test_only_the_canary_log_file_is_shared_and_its_directory_stays_private(monk
 
 async def _true():
     return True
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD", "POST", "PUT", "DELETE", "PROPFIND"])
+def test_a_request_with_any_method_is_answered_and_logged(monkeypatch, method):
+    entries = []
+    monkeypatch.setattr(canary_server, "log", entries.append)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), canary_server.Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        connection = http.client.HTTPConnection(*server.server_address, timeout=5)
+        connection.request(method, "/priv-T", body=b"x" * 100_000)
+        assert connection.getresponse().status == 200
+        connection.close()
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+    [entry] = entries
+    assert entry["path"] == "/priv-T"

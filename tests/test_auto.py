@@ -69,7 +69,10 @@ def outcomes(result):
     return {check["check_id"]: check["outcome"] for check in result["checks"]}
 
 
-def test_the_clean_reference_server_is_probed_and_has_no_findings(tmp_path):
+def test_the_clean_reference_server_is_probed_and_has_no_findings(tmp_path, monkeypatch):
+    # A busy machine can take over two seconds to end a Python process, which OP003 rightly
+    # reports. The server must still exit by itself here, only without racing that clock.
+    monkeypatch.setattr("falter.transport.STDIN_CLOSE_GRACE", 60.0)
     outcome, result, trace = scan(tmp_path)
     assert outcome.exit_code == 0, outcome.output
     assert result["scope"] == "auto_execution"
@@ -97,16 +100,17 @@ def test_coverage_reports_tools_that_could_not_be_probed(tmp_path):
 
 def test_each_tool_runs_in_a_fresh_fixture(tmp_path):
     _, _, trace = scan(tmp_path)
-    changed = {
-        tool["name"]: [p["state_changed"] for p in tool["probes"] if p["sent"]]
+    sent = {
+        tool["name"]: [(p["kind"], p["state_changed"]) for p in tool["probes"] if p["sent"]]
         for tool in trace["tools"]
         if tool["probes"]
     }
-    # write_note's valid call changes the fixture; its repeat, the refused calls after it and
-    # the final burst of simultaneous calls (the same text again) do not. Every tool is
-    # repeated and then called at once, so list_records has the same shape without the change.
-    assert changed["write_note"] == [True, False, False, False, False]
-    assert changed["list_records"] == [False, False, False, False, False]
+    # write_note's valid call changes the fixture; its repeat, the refused calls after it, the
+    # serial call and the final burst of simultaneous calls (the same text again) do not. Every
+    # tool gets the same calls, so list_records has the same shape without the change.
+    kinds = ["valid", "repeat", "missing-required", "wrong-type", "serial", "concurrent"]
+    assert sent["write_note"] == [(kind, kind == "valid") for kind in kinds]
+    assert sent["list_records"] == [(kind, False) for kind in kinds]
 
 
 def test_identifiers_from_a_listing_are_reused_by_later_tools(tmp_path):

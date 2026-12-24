@@ -12,6 +12,8 @@ from falter.artifacts import (
     load_documents,
     load_replay,
     read_json,
+    redact,
+    reject_embedded_secrets,
     write_bundle,
 )
 from falter.cli import app
@@ -74,6 +76,16 @@ def test_roundtrip_private_permissions_and_redaction(tmp_path, monkeypatch, has_
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
         assert b"sentinel-private-value" not in path.read_bytes()
     assert json.loads((bundle / "result.json").read_text())["message"] == "[REDACTED]"
+
+
+def test_a_configuration_that_only_resembles_a_secret_is_accepted(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgres://app:pw@localhost/app")
+    monkeypatch.setenv("KEY", "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQ\n")
+    env = {"D": "DATABASE_URL", "K": "KEY"}
+    target = make_target(tmp_path, id="postgres", identity="-----BEGIN PRIVATE KEY-----", env=env)
+    write_bundle(tmp_path / "bundle", target, None, {"checks": [], "evidence": []}, {})
+    with pytest.raises(ValueError, match="secret"):
+        reject_embedded_secrets(target, {"arguments": ["postgres://app:pw@localhost/app"]})
 
 
 def test_secret_in_config_is_rejected(tmp_path, monkeypatch):
@@ -162,7 +174,7 @@ def test_artifact_symlink_and_oversize_are_rejected(tmp_path):
     actual.write_text('"long"')
     link = tmp_path / "link"
     link.symlink_to(actual)
-    with pytest.raises(OSError):
+    with pytest.raises(ValueError, match="symbolic link"):
         read_json(link)
     with pytest.raises(ValueError, match="budget"):
         read_json(actual, limit=2)
@@ -243,3 +255,62 @@ def test_controller_identity_covers_every_source_file(tmp_path, monkeypatch):
     before = falter.artifacts.controller_identity()["source_sha256"]
     probe.write_text("A = 2")
     assert falter.artifacts.controller_identity()["source_sha256"] != before
+
+
+def test_a_bundle_over_budget_gives_up_raw_traffic_before_the_verdict(tmp_path, monkeypatch):
+    monkeypatch.setattr("falter.artifacts.MAX_BUNDLE_BYTES", 40_000)
+    result = {
+        "exit_code": 1,
+        "checks": [{"check_id": "B001:one", "outcome": "fail", "message": "wrong file"}],
+        "evidence": [{"stderr": "why", "messages": ["\u00e9" * 9_000], "responses": ["y" * 9_000]}],
+    }
+    bundle = tmp_path / "bundle"
+    trace = {"runs": ["\u00e9" * 5_000]}
+    write_bundle(bundle, make_target(tmp_path), None, result, {}, trace=trace)
+    stored = load_documents(bundle)["result.json"]
+    assert stored["checks"] == result["checks"] and stored["exit_code"] == 1
+    assert stored["evidence"] == [
+        {"stderr": "why", "messages": [], "responses": [], "raw_omitted": 2}
+    ]
+    assert load_documents(bundle)["trace.json"] == trace
+
+
+def test_unreadable_inputs_say_which_file_and_why(tmp_path):
+    (tmp_path / "bad.json").write_text("{nope")
+    (tmp_path / "link.json").symlink_to(tmp_path / "bad.json")
+    for name, reason in (
+        ("bad.json", "bad.json is not valid JSON"),
+        ("link.json", "not a symbolic link"),
+        ("", "expected a regular file"),
+    ):
+        with pytest.raises(ValueError, match=reason):
+            read_json(tmp_path / name)
+
+
+def test_a_bundle_never_contains_numbers_json_does_not_have(tmp_path):
+    result = {"exit_code": 0, "checks": [], "evidence": [], "seen": [float("nan"), {"v": 1e999}]}
+    write_bundle(tmp_path / "bundle", make_target(tmp_path), None, result, {})
+
+    def refuse(token):
+        raise AssertionError(token)
+
+    text = (tmp_path / "bundle" / "result.json").read_text()
+    assert json.loads(text, parse_constant=refuse)["seen"] == ["NaN", {"v": "Infinity"}]
+
+
+def test_a_numeric_secret_is_hidden_when_it_is_returned_as_a_number():
+    value = {"account": 8412345678901, "exit_code": 1, "port": 8080, "ok": True, "share": 0.5}
+    assert redact(value, ["8412345678901", "8080", "1", "true"]) == {
+        **value,
+        "account": "[REDACTED]",
+    }
+
+
+def test_a_numeric_secret_in_a_configuration_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setenv("FALTER_TEST_ACCOUNT", "8412345678901")
+    target = make_target(tmp_path, env={"ACCOUNT": "FALTER_TEST_ACCOUNT"})
+    data = make_profile().model_dump()
+    reject_embedded_secrets(target, Profile.model_validate(data))
+    data["scenarios"][0]["arguments"] = {"account": 8412345678901}
+    with pytest.raises(ValueError, match="environment secret"):
+        reject_embedded_secrets(target, Profile.model_validate(data))

@@ -67,8 +67,9 @@ async def reproduce(bundle: Path, fingerprint: str) -> dict[str, Any]:
     deadline = time.monotonic() + target.budgets.scan_seconds
     beacon = None
     try:
-        if sandbox is not None and finding["check_id"].startswith("SA001"):
-            # An outbound-request finding can only reproduce with the canary network running.
+        if sandbox is not None and any(probe.get("token") for probe in stored["probes"]):
+            # The stored calls include outbound requests. Whatever the finding is about, they
+            # repeat what happened only with the canary network running.
             beacon = await Canary.start(sandbox.scan_id)
         again, _, _ = await _rerun(target, _tool_trace(stored), setup, deadline, sandbox, beacon)
     finally:

@@ -7,6 +7,7 @@ from typing import Any
 
 from falter.behavior_checks import evaluate_behavior
 from falter.contract_checks import check_output
+from falter.errors import describe
 from falter.hygiene import find_hidden
 from falter.models import (
     Budgets,
@@ -63,13 +64,13 @@ def inconclusive_check(check_id: str, exc: BaseException) -> CheckResult:
     return make_check(
         check_id,
         Outcome.INCONCLUSIVE,
-        f"Execution did not establish a verdict: {type(exc).__name__}: {exc}",
+        f"Execution did not establish a verdict: {type(exc).__name__}: {describe(exc)}",
     )
 
 
 def harness_check(check_id: str, exc: BaseException) -> CheckResult:
     return make_check(
-        check_id, Outcome.HARNESS_ERROR, f"Falter failed: {type(exc).__name__}: {exc}"
+        check_id, Outcome.HARNESS_ERROR, f"Falter failed: {type(exc).__name__}: {describe(exc)}"
     )
 
 

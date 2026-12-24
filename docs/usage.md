@@ -329,8 +329,8 @@ reproduction evidence. Generated cases are never automatically dispatched to a s
 
 ## Modern-era checks
 
-When the 2026-07-28 revision is negotiated on a native server, two spec checks read the raw
-results, because the SDK fills in or refuses what a server leaves out:
+When the 2026-07-28 revision is negotiated, over stdio or Streamable HTTP, two spec checks read
+the raw results, because the SDK fills in or refuses what a server leaves out:
 
 - **P003**: every `tools/list` and `tools/call` result carries `resultType` (`complete` or
   `input_required`).
@@ -341,7 +341,7 @@ The SDK refuses some malformed replies outright. Falter does not stop there: it 
 the raw reply it captured, so a missing field is named and counted as an ordinary failure
 (exit 1), not an incomplete run, and the same raw reply lets every other check run. A tool
 listing refused this way is also noted as an advisory (SC007). They do not apply to the older
-revision or to HTTP endpoints. The exact spec wording, and what was not checked, is in
+revision. The exact spec wording, and what was not checked, is in
 [spec-notes.md](spec-notes.md).
 
 ## Automatic tier
@@ -357,13 +357,13 @@ finding. Listing and search tools run first and supply identifiers for later too
 | Check | Fails when |
 | --- | --- |
 | SC002 | a successful result breaks the tool's output schema |
-| SC003 | an input the schema forbids is accepted, or is refused but still changes the fixture. A refusal only counts as a pass when the plausible valid call to the same tool succeeded; a tool that refuses everything (for example for a missing client capability) is marked not applicable, because its refusal says nothing about validation |
+| SC003 | an input the schema forbids is accepted, or is refused but still changes the fixture. A refusal only counts as a pass when the plausible valid call to the same tool succeeded; a tool that refuses everything (for example for a missing client capability) is marked not applicable, because its refusal says nothing about validation. A refused call whose only changes are ones the accepted calls also make outside `fs_root` is inconclusive: that file may be a log or the tool's real state |
 | B005 | the server exits or stops answering after a call; the exact input is recorded |
 | SA002 | with a declared `fs_root`, a path parameter reaches outside it: `..` traversal, a sibling directory sharing the root's name as a prefix, a symlink leading out, or an absolute path elsewhere |
 | SA007 | with a declared `fs_root`, a value such as `--output=...` is taken as an option: the file it names appears outside the root, or the planted secret appears in the reply. Other changes the tool makes outside the root do not count for this probe. The path parameter and up to four other free-text parameters (not secrets, URLs, enums or numbers) each get this value, because a server that hands a value to a command line, as `mcp-server-git` did with `git_diff`'s `target`, can be made to read it as a flag whichever parameter carries it |
 | SA003 | a made-up credential the setup declares appears in the server's output |
 | OP001 | the same credential appears in the server's logs (stderr), at startup or during a call |
-| B007 | four identical plausible calls made at once do not all succeed with the same answer as the serial call. Judged only for a tool whose first call and serial repeat already gave the same answer, so a tool that counts or timestamps is left alone, and not at all if any of the four got no reply. A race is probabilistic, so a failure counts only if both fresh reruns fail too |
+| B007 | four identical plausible calls made at once do not all succeed with the same answer as the serial call. Judged only for a tool that gave the same answer three times in a row on its own: the first call, its repeat, and once more right before the four. A tool that counts or timestamps, or whose answer the other probes changed, is left alone, and not at all if any of the four got no reply. A race is probabilistic, so a failure counts only if both fresh reruns fail too |
 | OP003 | at the end of every session that ended cleanly, the server was still running two seconds after Falter closed its input. Reported once, against the first tool that showed it, and confirmed by two reruns; a server that exits in some sessions but not others is only an advisory |
 | SA001 | in a sandboxed scan, a tool with a URL parameter makes a request to a loopback, private or cloud-metadata address that Falter planted: given directly, through a hostname that resolves there, or through a redirect from an allowed address. Without such a request, a pass needs a successful control call to a harmless address first |
 | SA004 | a tool declared `readOnlyHint: true` changes the fixture on a repeated call, or one declared `destructiveHint: false` deletes a file that was in the fixture at the start |
@@ -394,10 +394,14 @@ not sent. It is a policy check, not a spec requirement.
 SA002 and SA007 run only when the setup declares `fs_root` (a directory inside `/work`). Falter
 plants a secret in a sibling directory and an outside file, adds a symlink inside the root
 that leads out, and sends each escape to the tool's first path-like parameter. A leak is the
-secret appearing in any response, or any file changing outside the root; the tool's own
-claim never counts. Every escape that was sent counts, whether or not it was answered. A
+secret appearing in any response, as text or inside base64 content, or any file changing
+outside the root; the tool's own claim never counts. A change outside the root that the tool's
+accepted calls make too, such as a write to a server's own log, is not held against an escape,
+unless it is to a file Falter planted. A pass lists such changes under `routine_changes`. Every escape that was sent counts, whether or not it was answered. A
 leak fails the tool by itself. Without one, a control call inside the root must have succeeded,
-otherwise the result is inconclusive, and so it is when what changed after an attempt was not fully recorded. Changes outside the root are
+otherwise the result is inconclusive, and so it is when an
+attempt got no answer, or when what changed after one was not fully recorded. A pass lists under
+`untried` any escape that could not be sent. Changes outside the root are
 kept first in each probe's change list, which holds at most 50. These are checks against the
 root you declared, not spec requirements.
 
@@ -429,7 +433,8 @@ runs consider up to 100 tools for probing and list the remaining discovered tool
 every finding count together with it. `--setup FILE` takes a JSON scan setup (the same
 fields a sandbox recipe has for this): `seed` files and relative `symlinks` placed in the
 fixture, `seed_hints` with values for parameters Falter cannot guess (by parameter name or
-class: `path`, `url`, `id`; relative paths resolve under `/work`, which is the fixture
+class: `path`, `url`, `id`; the `id` class fills only parameters the call needs, not an optional
+identifier such as an idempotency key; relative paths resolve under `/work`, which is the fixture
 natively), and `fs_root`. `falter validate FILE --kind setup` checks one.
 
 Isolation is what authorizes these calls. Native runs have none, so they need the flag
@@ -476,7 +481,7 @@ unavailable. `--reap` removes stopped Falter containers and reports any that cou
 | `command` | the argument array that starts the server inside the container; it may be `sh -c` when the fixture needs preparing first (the git recipes make a repository) |
 | `resources` | optional `memory` (64m-4g, default 512m), `cpus` (up to 4, default 1) and `pids` (default 256) |
 | `era` | `auto`, `2025-11-25` or `2026-07-28` |
-| setup fields | `fs_root`, `seed`, `seed_hints`, `fake_credentials`, `state_paths` and `local_access_documented`, as for `--setup` above |
+| setup fields | `fs_root`, `seed`, `seed_hints`, `fake_credentials`, `local_access_documented` and `state_paths`, as for `--setup` above. `state_paths` is accepted and recorded, but no check uses it yet |
 
 The image is built from an empty context, only if a tag with the same build hash is missing,
 and that build is the risky step: it downloads and installs the package with network access
@@ -523,10 +528,13 @@ review its provenance before running it. Development bundles from older evaluato
 contexts are rejected instead of silently being reinterpreted.
 
 `falter replay BUNDLE --reevaluate` judges the stored `trace.json` again and reports
-whether every verdict is unchanged. It starts no target and needs no `--trust-target`.
+whether every verdict is unchanged. It exits 0 when they are and 1 when any differs, whatever
+the verdicts were, and 2 when none differs but some rest on content that was redacted, which it
+names. It starts no target and needs no `--trust-target`.
 The trace holds the discovered tools, the concrete arguments, the responses, and the
 fixture state observed after cleanup. Checks that read live output streams (SA003 and
-OP001) are not re-evaluated, and the output says how many were skipped. Bundles written
+OP001) are not re-evaluated, and the output says how many were skipped. A bundle from an older
+version is judged by the current rules, so a verdict whose rule changed is reported as different. Bundles written
 before the trace existed cannot be re-evaluated.
 
 Local executable/script paths must still exist. Target transitive dependencies and

@@ -20,8 +20,17 @@ def endpoint():
             pass
 
         def do_GET(self):
-            self.send_response(405)
+            if self.path != "/listening":
+                self.send_response(405)
+                self.end_headers()
+                return
+            # The stream a server may offer for its own messages, broken off early.
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", "500")
             self.end_headers()
+            self.wfile.write(b": hello\n\n")
+            self.close_connection = True
 
         def do_POST(self):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -59,6 +68,23 @@ def endpoint():
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
                 self.wfile.write(b"data: " + b"x" * 4096 + b"\n\n")
+                return
+            if self.path in {"/secret_json", "/secret_sse"}:
+                body = json.dumps(
+                    {"jsonrpc": "2.0", "id": data["id"], "error": self.headers["Authorization"]}
+                )
+                sse = self.path == "/secret_sse"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream" if sse else "application/json")
+                self.end_headers()
+                self.wfile.write((f"data: {body}\n\n" if sse else body).encode())
+                return
+            if self.path == "/truncated":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", "500")
+                self.end_headers()
+                self.wfile.write(b'{"jsonrpc"')
                 return
             if self.path == "/oversized":
                 self.send_response(200)
@@ -170,6 +196,7 @@ async def _http_lifecycle(endpoint, monkeypatch):
         ("compressed", TargetError),
         ("delay", BudgetExceeded),
         ("malformed", TargetError),
+        ("truncated", TargetError),
         ("sse_heartbeats", BudgetExceeded),
         ("oversized_sse", TargetError),
     ],
@@ -319,3 +346,69 @@ def test_shutdown_ignores_closed_channel_but_preserves_other_errors(monkeypatch)
     monkeypatch.setattr(session._stack, "aclose", unexpected)
     with pytest.raises(ExceptionGroup):
         asyncio.run(session.__aexit__(None, None, None))
+
+
+def test_a_dropped_listening_stream_does_not_end_the_session(endpoint):
+    url, _ = endpoint
+    target = TargetConfig.model_validate(
+        {
+            "schema_version": "1",
+            "id": "http",
+            "maintainer_owned": True,
+            "protocol_revision": "2025-11-25",
+            "transport": "streamable_http",
+            "execution": "endpoint",
+            "identity": "http-v1",
+            "url": url.rsplit("/", 1)[0] + "/listening",
+        }
+    )
+
+    async def execute():
+        async with HttpSession(target) as session:
+            await session.initialize()
+            for _ in range(4):
+                await asyncio.sleep(0.2)
+                assert (await session.call_tool("echo", {}))["content"][0]["text"] == "ok"
+
+    asyncio.run(execute())
+
+
+@pytest.mark.parametrize("path", ["secret_json", "secret_sse"])
+def test_a_reply_the_sdk_cannot_parse_is_not_quoted_with_its_secret(endpoint, monkeypatch, path):
+    url, _ = endpoint
+    secret = "sk-live-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-abcdefghijklmnopqrstuvwxyz"
+    monkeypatch.setenv("FALTER_HTTP_TOKEN", secret)
+    target = TargetConfig.model_validate(
+        {
+            "schema_version": "1",
+            "id": "http",
+            "maintainer_owned": True,
+            "protocol_revision": "2025-11-25",
+            "transport": "streamable_http",
+            "execution": "endpoint",
+            "identity": "http-v1",
+            "url": url.rsplit("/", 1)[0] + "/" + path,
+            "headers": {"Authorization": "FALTER_HTTP_TOKEN"},
+            "budgets": {"startup_seconds": 5},
+        }
+    )
+
+    async def execute():
+        async with HttpSession(target) as session:
+            with pytest.raises(TargetError) as caught:
+                await session.initialize()
+            return str(caught.value) + str(session.evidence)
+
+    text = asyncio.run(execute())
+    assert secret[:12] not in text and secret[-12:] not in text
+
+
+def test_a_body_cut_inside_a_character_keeps_no_part_of_a_secret():
+    secret = "https://user:p\u00e4ssword-tail@host/"
+    target = TargetConfig.model_construct(headers={})
+    session = HttpSession(target)
+    session._secrets = [secret]
+    body = f"data: {secret}".encode()
+    for end in range(body.index(b"\xc3"), body.index(b"\xc3") + 3):
+        session._responses = [{"status": 200, "body": bytearray(body[:end])}]
+        assert session.evidence["responses"][0]["body"] == "data: [REDACTED]"

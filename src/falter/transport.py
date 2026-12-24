@@ -9,6 +9,7 @@ import json
 import os
 import signal
 from collections.abc import Coroutine
+from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,7 +26,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.shared.message import SessionMessage
 from pydantic import TypeAdapter
 
-from falter.errors import RequestDeadlineExceeded
+from falter.errors import RequestDeadlineExceeded, describe
 from falter.models import TargetConfig
 from falter.protocol import (
     BudgetExceeded as BudgetExceeded,
@@ -45,6 +46,8 @@ MAX_NOISE_LINES = 20
 MAX_NOISE_CHARS = 256
 # How long a server gets to exit by itself after its input is closed, before it is signalled.
 STDIN_CLOSE_GRACE = 2.0
+# How long the kernel gets to report a process gone after SIGKILL.
+KILL_SECONDS = 5.0
 # A request no server implements, to see how a server answers one (P005).
 UNKNOWN_METHOD = "falter/unknown-method"
 UNKNOWN_METHOD_ID = "falter-p005"
@@ -157,7 +160,8 @@ class NativeSession:
     def evidence(self) -> dict[str, Any]:
         return {
             **self._evidence,
-            "stderr": self._redact(self._evidence["stderr"]),
+            # The byte budget or the end of the process may have cut it anywhere.
+            "stderr": redact_text(self._evidence["stderr"], self._secrets, cut=True),
             "messages": [self._redact(message) for message in self._evidence["messages"]],
         }
 
@@ -217,7 +221,7 @@ class NativeSession:
             raise BudgetExceeded("target startup deadline exceeded") from exc
         except OSError as exc:
             await self._cleanup()
-            raise TargetError(self._redact(f"target startup failed: {exc}")) from exc
+            raise TargetError(self._redact(f"target startup failed: {describe(exc)}")) from exc
         except BaseException:
             await self._cleanup()
             raise
@@ -243,13 +247,24 @@ class NativeSession:
     def _note_noise(self, line: bytes | bytearray) -> None:
         # Keep only a short sample; the point is to show what was written, not to archive it.
         if len(self._noise) < MAX_NOISE_LINES:
-            text = line.decode("utf-8", errors="replace")[:MAX_NOISE_CHARS]
-            self._noise.append(self._redact(text))
+            # Redacted first: cutting could leave part of a secret that no longer matches.
+            text = self._redact(line.decode("utf-8", errors="replace"))
+            self._noise.append(text[:MAX_NOISE_CHARS])
 
     @property
     def stdout_noise(self) -> list[str]:
         """Lines the server wrote to stdout that were not protocol messages."""
         return list(self._noise)
+
+    @staticmethod
+    def _is_probe_reply(line: bytes | bytearray) -> bool:
+        if UNKNOWN_METHOD_ID.encode() not in line:
+            return False
+        try:
+            parsed = json.loads(line)
+        except (ValueError, RecursionError):
+            return False
+        return isinstance(parsed, dict) and parsed.get("id") == UNKNOWN_METHOD_ID
 
     async def _read_stdout(self, incoming: Any) -> None:
         assert self._process and self._process.stdout
@@ -267,6 +282,11 @@ class NativeSession:
                             raise BudgetExceeded("protocol message byte budget exceeded")
                         if self._tolerate_noise and not line.lstrip().startswith(b"{"):
                             self._note_noise(line)
+                            continue
+                        if self._is_probe_reply(line):
+                            # The SDK did not send this request, and it would end the session
+                            # over a malformed reply, which is what the probe looks for.
+                            self._evidence["messages"].append(line.decode("utf-8", "replace"))
                             continue
                         message = _MESSAGE_ADAPTER.validate_json(line)
                         parsed = json.loads(line)
@@ -290,7 +310,7 @@ class NativeSession:
             self._fail(
                 exc
                 if isinstance(exc, TargetError)
-                else TargetError(f"invalid target stdout: {exc}"),
+                else TargetError(f"invalid target stdout: {describe(exc)}"),
                 observation=True,
             )
 
@@ -367,7 +387,7 @@ class NativeSession:
             try:
                 return task.result()
             except Exception as exc:
-                raise TargetError(self._redact(f"target request failed: {exc}")) from exc
+                raise TargetError(self._redact(f"target request failed: {describe(exc)}")) from exc
         finally:
             if not task.done():
                 task.cancel()
@@ -434,17 +454,26 @@ class NativeSession:
         """True when the process is alive and answers a tool listing within `timeout`."""
         if self._process is None or self._process.returncode is not None or not self._session:
             return False
+        seen = len(self._evidence["messages"])
         try:
             await self._request(self._session.list_tools(), timeout)
         except RequestDeadlineExceeded:
             return False
         except BudgetExceeded:
             raise
-        except TargetError as exc:
-            # A reply the SDK refuses to parse is still a reply: the server is alive. Only a
-            # missing answer, a closed stream or a timeout means it is not.
-            return "validation error" in str(exc)
+        except TargetError:
+            # An error, or a reply the SDK refuses to parse, is still a reply: the server is
+            # alive. Only a missing answer, a closed stream or a timeout means it is not.
+            closed = self._failure is None or self._failure.done()
+            return not closed and self._answered_since(seen)
         return True
+
+    def _answered_since(self, seen: int) -> bool:
+        for message in self._evidence["messages"][seen:]:
+            parsed = json.loads(message)
+            if "id" in parsed and "method" not in parsed:
+                return True
+        return False
 
     async def initialize(self) -> dict[str, Any]:
         assert self._session
@@ -462,15 +491,36 @@ class NativeSession:
             # The SDK refused a reply the server did send. Falter must still be able to look
             # at it, so use the raw reply it captured and remember that the SDK objected.
             self.listing_refused = str(exc).splitlines()[0][:300]
-            return raw
+        tools, cursor = raw
+        followed: set[str] = set()
+        # The SDK stopped at the page it refused. The tools on later pages count as well.
+        while cursor is not None:
+            if not isinstance(cursor, str) or cursor in followed:
+                raise TargetError("target repeated or malformed a pagination cursor")
+            followed.add(cursor)
+            page = len(self._evidence["messages"])
+            params = types.PaginatedRequestParams(cursor=cursor)
+            try:
+                await self._request(
+                    self._session.list_tools(params=params), self.target.budgets.call_seconds
+                )
+            except TargetError as exc:
+                if "validation error" not in str(exc):
+                    raise
+            raw = self._refused_listing(page)
+            if raw is None:
+                raise TargetError("a later page of the tool listing is unusable")
+            tools, cursor = [*tools, *raw[0]], raw[1]
+        return tools
 
-    def _refused_listing(self, seen: int) -> list[dict[str, Any]] | None:
-        """The tools of every raw tools/list page received since `seen`, if all are usable.
+    def _refused_listing(self, seen: int) -> tuple[list[dict[str, Any]], Any] | None:
+        """The tools of every raw tools/list page since `seen`, and the last page's cursor.
 
         A tool without a name can be neither called nor reported on, so it makes the listing
         unusable, as it does for the SDK.
         """
         listed: list[dict[str, Any]] | None = None
+        cursor = None
         for message in self._evidence["messages"][seen:]:
             try:
                 result = json.loads(message).get("result")
@@ -482,7 +532,8 @@ class NativeSession:
             if not all(isinstance(t, dict) and isinstance(t.get("name"), str) for t in tools):
                 return None
             listed = [*(listed or []), *tools]
-        return listed
+            cursor = result.get("nextCursor")
+        return None if listed is None else (listed, cursor)
 
     async def call_tool(
         self, name: str, args: dict[str, Any], continuations: list[dict[str, Any]] | None = None
@@ -512,11 +563,10 @@ class NativeSession:
         process = self._process
         deadline = asyncio.get_running_loop().time() + self.target.budgets.shutdown_seconds
         if process:
-            try:
+            # macOS answers EPERM, not ESRCH, for a group whose only member is a zombie.
+            gone = (ProcessLookupError, PermissionError)
+            with suppress(*gone):
                 os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            # Process.wait() also waits for pipes held by surviving descendants.
             # Observe the leader's exit before killing the rest of the group.
             while process.returncode is None:
                 remaining = deadline - asyncio.get_running_loop().time()
@@ -524,11 +574,15 @@ class NativeSession:
                     break
                 await asyncio.sleep(min(0.01, remaining))
             # Descendants may survive even when the group leader has already exited.
-            try:
+            with suppress(*gone):
                 os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            await process.wait()
+            # Process.wait() is no use here: before Python 3.13.13 or so it also waits for the
+            # pipes, which a descendant that left the group can hold open for as long as it likes.
+            limit = asyncio.get_running_loop().time() + KILL_SECONDS
+            while process.returncode is None and asyncio.get_running_loop().time() < limit:
+                await asyncio.sleep(0.01)
+            if process.returncode is None:
+                self._fail(TargetError("the target process could not be stopped"), observation=True)
         readers = self._tasks[:2]
         if readers:
             _, pending = await asyncio.wait(
@@ -542,6 +596,9 @@ class NativeSession:
         for task in self._tasks:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
+        if process:
+            # Lets go of pipes a surviving descendant still holds. asyncio offers no public way.
+            cast(Any, process)._transport.close()
 
     async def _close_stdin(self) -> None:
         """Close the server's input and see whether it exits on its own, as stdio servers should.

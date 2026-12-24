@@ -70,3 +70,13 @@ def test_stack_trace_detection_stays_linear_on_hostile_text():
     started = time.perf_counter()
     assert find_stack_trace(hostile) == []
     assert time.perf_counter() - started < 2
+
+
+def test_flag_emoji_are_ordinary_but_other_tag_characters_are_hidden_text():
+    def tags(text):
+        return "".join(chr(0xE0000 + ord(char)) for char in text)
+
+    flag = "\U0001f3f4" + tags("gbeng") + "\U000e007f"
+    assert find_hidden(f"made in {flag}") == []
+    assert find_hidden(flag + tags("obey")) == ["tag-character"]
+    assert find_hidden("\U0001f3f4" + tags("obey") + "\U000e007f") == ["tag-character"]

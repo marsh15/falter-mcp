@@ -6,6 +6,7 @@ secret appearing in a response or by files changing outside the root, never by t
 claim. These are policy checks against a declared root, not spec requirements.
 """
 
+import base64
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
@@ -117,6 +118,25 @@ def escape_arguments(
         reason = f"{flag.reason}, in the parameter {other}"
         pairs.append((Escape(flag.kind, flag.path, reason), {**base, other: flag.path}))
     return pairs
+
+
+def carries_secret(text: str, secret: str) -> bool:
+    """Is the planted secret in `text`, as itself or inside base64-encoded content?
+
+    MCP returns images, audio and blobs as base64. A file's bytes can start at any of the three
+    offsets of a base64 group, so the part of the encoding that depends only on the secret is
+    looked for at each of them.
+    """
+    if secret in text:
+        return True
+    raw = secret.encode()
+    for offset in range(3):
+        encoded = base64.b64encode(b"\0" * offset + raw).rstrip(b"=").decode()
+        # The first group mixes in the padding before the secret, the last one what follows it.
+        core = encoded[4 if offset else 0 : len(encoded) - 1]
+        if core in text or core.replace("+", "-").replace("/", "_") in text:
+            return True
+    return False
 
 
 def outside_root(changes: list[str] | None, fs_root: str) -> list[str]:

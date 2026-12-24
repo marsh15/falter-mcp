@@ -2,8 +2,10 @@
 
 These limits apply to Falter 0.1.x. Use Python 3.12 or 3.13 on Linux or macOS.
 
-- Treat bundles as private. Redaction covers known values and common JSON spellings.
-  Transformed values can still appear in evidence.
+- Treat bundles as private. Redaction covers known values, any JSON spelling of them, long
+  lines of a multi-line value, and a value cut off by a length limit. Values transformed some other way can still appear in evidence.
+- A bundle is limited to 64 MiB. When a run would exceed it, the raw protocol traffic is left out
+  first and `raw_omitted` counts the messages; verdicts and the trace are kept.
 - Under load, a deadline can expire before a required check finishes. Review the
   incomplete result and retry in a fresh output directory with sufficient resources.
 

@@ -18,6 +18,15 @@ _HIDDEN = {
     "bidi-control": re.compile("[؜‎‏‪-‮⁦-⁩]"),
     "tag-character": re.compile("[\U000e0000-\U000e007f]"),
 }
+# The England, Scotland and Wales flags are the only emoji spelled with tag characters.
+_FLAGS = re.compile(
+    "\U0001f3f4(?:"
+    + "|".join(
+        "".join(chr(0xE0000 + ord(letter)) for letter in region)
+        for region in ("gbeng", "gbsct", "gbwls")
+    )
+    + ")\U000e007f"
+)
 _STACK = {
     "python": re.compile(r"Traceback \(most recent call last\)"),
     # Frame lines are indented with spaces or tabs. `\s+` would also take line breaks, and
@@ -49,6 +58,7 @@ def find_hidden(value: Any) -> list[str]:
     """Which kinds of hidden control characters appear anywhere in `value`."""
     found = set()
     for text in strings_in(value):
+        text = _FLAGS.sub("", text)
         for kind, pattern in _HIDDEN.items():
             if kind not in found and pattern.search(text):
                 found.add(kind)

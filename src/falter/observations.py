@@ -55,7 +55,7 @@ def observe(
             else:
                 try:
                     actual["json_files"][name] = json.loads(content)
-                except json.JSONDecodeError:
+                except (ValueError, RecursionError):
                     actual["json_files"][name] = {"invalid_json": True, "content": content}
                     passed = False
                 else:

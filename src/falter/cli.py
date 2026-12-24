@@ -1,6 +1,7 @@
 """Maintainer-facing commands for explicit trusted targets and private artifacts."""
 
 import asyncio
+import logging
 import os
 import shlex
 import traceback
@@ -17,6 +18,11 @@ from falter.artifacts import load_replay, read_json, write_json
 from falter.errors import SandboxError
 from falter.models import Profile, TargetConfig
 from falter.registry import CHECKS
+
+# The SDK logs what it could not parse with a traceback, which can quote a server's reply and any
+# secret in it. Falter reports the failure itself, redacted. The handler sits on the root logger
+# because the SDK does not log under its own name only, and with none Python prints to stderr.
+logging.getLogger().addHandler(logging.NullHandler())
 
 _NATIVE_EXECUTION = "Execution: configured command; isolation is operator-managed"
 
@@ -244,14 +250,22 @@ def replay(
             from falter.reevaluate import reevaluate as judge_again
 
             outcome = asyncio.run(judge_again(bundle))
+            verdict = (
+                "DIFFERENT"
+                if outcome["differences"]
+                else "identical"
+                if outcome["identical"]
+                else "incomplete"
+            )
             typer.echo(
                 f"Re-evaluated {outcome['checks']} checks "
-                f"({outcome['not_reevaluated']} not re-evaluated): "
-                + ("identical" if outcome["identical"] else "DIFFERENT")
+                f"({outcome['not_reevaluated']} not re-evaluated): {verdict}"
             )
             for item in outcome["differences"]:
                 typer.echo(f"  differs: {_shown(item['check_id'])}", err=True)
-            raise typer.Exit(0 if outcome["identical"] else 1)
+            for check_id in outcome["undecided"]:
+                typer.echo(f"  rests on redacted content: {_shown(check_id)}", err=True)
+            raise typer.Exit({"identical": 0, "DIFFERENT": 1}.get(verdict, 2))
         if not trust_target:
             raise ValueError("review the stored target configuration, then supply --trust-target")
         target, profile = load_replay(bundle)

@@ -6,11 +6,16 @@ independent validator before it is sent, so a wrong guess only means the tool is
 
 from typing import Any
 
+from falter.probes.shapes import MAX_REFERENCE_HOPS, local_reference
+
 MAX_DEPTH = 8
 MAX_REPEAT = 64
 # Values built in one call in total, across every level. Each level is bounded on its own, but
 # nested arrays and wide objects multiply, so the whole tree needs a budget of its own.
 MAX_NODES = 4096
+# Past this a bound is no realistic argument, and arithmetic on it can overflow or turn into
+# digits that cannot be written back as JSON.
+MAX_NUMBER = 1e300
 _FORMATS = {
     "uri": "https://example.com/",
     "url": "https://example.com/",
@@ -33,31 +38,35 @@ def _resolve(schema: dict[str, Any], root: dict[str, Any], seen: tuple[str, ...]
     reference = schema.get("$ref")
     if reference is None:
         return schema
-    if not isinstance(reference, str) or not reference.startswith("#/") or reference in seen:
-        raise CannotSynthesize("unsupported or recursive $ref")
-    node: Any = root
-    for part in reference[2:].split("/"):
-        part = part.replace("~1", "/").replace("~0", "~")
-        if not isinstance(node, dict) or part not in node:
-            raise CannotSynthesize("unresolvable $ref")
-        node = node[part]
-    if not isinstance(node, dict):
-        raise CannotSynthesize("unresolvable $ref")
+    if reference in seen or len(seen) >= MAX_REFERENCE_HOPS:
+        raise CannotSynthesize("recursive or too deeply chained $ref")
+    node = local_reference(reference, root)
+    if node is None:
+        raise CannotSynthesize("unsupported or unresolvable $ref")
     return _resolve(node, root, (*seen, reference))
 
 
+def _bound(schema: dict[str, Any], keyword: str) -> int | float | None:
+    value = schema.get(keyword)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    if not -MAX_NUMBER <= value <= MAX_NUMBER:  # Also refuses NaN.
+        raise CannotSynthesize(f"{keyword} is not a usable number")
+    return value
+
+
 def _number(schema: dict[str, Any], integer: bool) -> int | float:
-    low, high = schema.get("minimum"), schema.get("maximum")
-    exclusive = schema.get("exclusiveMinimum")
-    if isinstance(exclusive, int | float) and not isinstance(exclusive, bool):
+    low, high = _bound(schema, "minimum"), _bound(schema, "maximum")
+    exclusive = _bound(schema, "exclusiveMinimum")
+    if exclusive is not None:
         low = exclusive + 1 if integer else exclusive + 0.5
-    if isinstance(low, int | float) and not isinstance(low, bool):
-        value: int | float = low
-    elif isinstance(high, int | float) and not isinstance(high, bool) and high < 1:
+    value: int | float = 1
+    if low is not None:
+        value = low
+    elif high is not None and high < 1:
         value = high
-    else:
-        value = 1
-    if isinstance(multiple := schema.get("multipleOf"), int | float) and multiple > 0:
+    multiple = _bound(schema, "multipleOf")
+    if multiple is not None and multiple > 0:
         value = multiple * -(-value // multiple)
     return int(value) if integer else value
 

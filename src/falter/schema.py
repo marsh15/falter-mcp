@@ -7,6 +7,7 @@ from typing import Any
 from urllib.parse import urljoin
 
 from falter.models import CheckResult, Outcome, validate_schema_resource_ids
+from falter.secret_observer import shortened
 from falter.worker import disposable_worker, ready
 
 DIALECT = "https://json-schema.org/draft/2020-12/schema"
@@ -53,7 +54,9 @@ def _worker(
         try:
             Draft202012Validator.check_schema(schema)
         except SchemaError as exc:
-            connection.send(("fail", f"Invalid JSON Schema: {exc.message}"[:2000], "schema"))
+            connection.send(
+                ("fail", shortened(f"Invalid JSON Schema: {exc.message}", 2000), "schema")
+            )
             return
         documents = {"urn:falter:schema": schema, **resources}
         roots = {}
@@ -127,7 +130,7 @@ def _worker(
             error = next(validator.iter_errors(instance), None)
             if error is not None:
                 path = "/".join(str(part) for part in error.absolute_path)
-                message = f"Instance at /{path}: {error.message}"[:2000]
+                message = shortened(f"Instance at /{path}: {error.message}", 2000)
                 connection.send(("fail", message, "instance"))
             else:
                 connection.send(("pass", "Instance satisfies the schema", "instance"))
@@ -180,8 +183,13 @@ def _check_size(value: Any, max_bytes: int, max_depth: int, label: str) -> str |
     return None
 
 
+def size_problem(schema: Any, max_bytes: int, max_depth: int) -> str | None:
+    """Why a schema is over budget, or None. For code that reads it before it is validated."""
+    return _check_size(schema, max_bytes, max_depth, "Schema")
+
+
 def _run(
-    schema: dict[str, Any],
+    schema: Any,
     check_id: str,
     timeout_seconds: float,
     max_bytes: int,
@@ -191,6 +199,10 @@ def _run(
     max_instance_bytes: int,
     resources: dict[str, dict[str, Any] | bool] | None,
 ) -> CheckResult:
+    if not isinstance(schema, dict):
+        checked = _result(check_id, Outcome.FAIL, "Schema is not a JSON object", DIALECT)
+        checked.evidence["phase"] = "schema"
+        return checked
     dialect = schema.get("$schema", DIALECT)
 
     def result(outcome: Outcome, message: str, phase: str) -> CheckResult:
@@ -250,7 +262,7 @@ def _run(
 
 
 def inspect_schema(
-    schema: dict[str, Any],
+    schema: Any,
     check_id: str = "SC001",
     *,
     timeout_seconds: float = 1,

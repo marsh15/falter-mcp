@@ -3,6 +3,7 @@
 from falter.auto_checks import (
     CONCURRENT_KIND,
     REPEAT_KIND,
+    SERIAL_KIND,
     ProbeRecord,
     ToolTrace,
     apply_confirmation,
@@ -84,3 +85,15 @@ def test_a_failure_needs_both_reruns_to_agree():
     assert unconfirmed == [bad]
     kept, unconfirmed = apply_confirmation([bad], {"t": [[bad], [bad]]})
     assert kept == [bad] and unconfirmed == []
+
+
+def test_the_answer_right_before_the_simultaneous_calls_must_still_be_the_same():
+    moved = trace(reply("a"), reply("a"), [reply("a, b")] * 4)
+    moved.probes.insert(2, probe(SERIAL_KIND, reply("a, b")))
+    assert concurrency_checks(moved) == []
+    steady = trace(reply("a"), reply("a"), [reply("a"), reply("b")])
+    steady.probes.insert(2, probe(SERIAL_KIND, reply("a")))
+    assert only(concurrency_checks(steady)).outcome == Outcome.FAIL
+    unanswered = trace(reply("a"), reply("a"), [reply("b")] * 4)
+    unanswered.probes.insert(2, probe(SERIAL_KIND, None))
+    assert concurrency_checks(unanswered) == []

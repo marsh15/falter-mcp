@@ -4,6 +4,8 @@ import re
 from enum import StrEnum
 from typing import Any
 
+from falter.probes.shapes import parameters
+
 
 class ParamClass(StrEnum):
     URL = "url"
@@ -58,7 +60,6 @@ def classify_parameter(name: str, schema: dict[str, Any]) -> ParamClass:
 
 
 def classify_tool(input_schema: dict[str, Any]) -> dict[str, ParamClass]:
-    properties = input_schema.get("properties", {})
-    if not isinstance(properties, dict):
-        return {}
-    return {name: classify_parameter(name, schema) for name, schema in properties.items()}
+    return {
+        name: classify_parameter(name, schema) for name, schema in parameters(input_schema).items()
+    }

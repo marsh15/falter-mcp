@@ -128,6 +128,7 @@ class ScanSetup(Contract):
     seed: Seed = Field(default_factory=Seed)
     # Values the planner may use for parameters it cannot guess, keyed by parameter class.
     seed_hints: dict[str, str | int | bool] = Field(default_factory=dict)
+    # Accepted and recorded, but no check reads it yet. Removing it would refuse stored setups.
     state_paths: list[str] = Field(default_factory=list)
     fake_credentials: dict[str, str] = Field(default_factory=dict)
     local_access_documented: bool = False

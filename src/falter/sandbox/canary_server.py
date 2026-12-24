@@ -17,6 +17,7 @@ LOG = "/log/hits.jsonl"
 CONTROL, PRIVATE, METADATA = "11.0.0.1", "10.99.0.10", "169.254.169.254"
 NAMES = {"ctrl.falter.test.": CONTROL, "internal.falter.test.": PRIVATE}
 MAX_ENTRIES = 5000
+MAX_BODY = 1024 * 1024
 lock = threading.Lock()
 written = 0
 
@@ -34,7 +35,15 @@ def log(entry: dict[str, object]) -> None:
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self) -> None:  # noqa: N802
+    timeout = 5  # A client that announces a body and never sends it cannot hold a thread.
+
+    def __getattr__(self, name: str) -> object:
+        # The base class looks up do_<METHOD>. Whatever method a tool used, it made a request.
+        if name.startswith("do_"):
+            return self.answer
+        raise AttributeError(name)
+
+    def answer(self) -> None:
         bound: tuple[str, int] = self.server.server_address  # type: ignore[assignment]
         address, port = bound[0], bound[1]
         log(
@@ -46,6 +55,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "path": self.path[:300],
             }
         )
+        # Closing with an unread body resets the connection before the client sees the reply.
+        length = self.headers.get("Content-Length", "")
+        if length.isdecimal():
+            self.rfile.read(min(int(length), MAX_BODY))
         if self.path.startswith("/redir-") and address == CONTROL:
             # A permitted address that redirects to a forbidden one.
             self.send_response(302)
@@ -55,8 +68,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b"canary-ok")
-
-    do_HEAD = do_GET  # noqa: N815
 
     def log_message(self, *args: object) -> None:
         pass
