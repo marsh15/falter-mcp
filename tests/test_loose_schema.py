@@ -13,7 +13,8 @@ from falter.models import TargetConfig
 from falter.reevaluate import reevaluate
 from falter.transport import NativeSession
 
-pytestmark = pytest.mark.reference
+# One worker, so the module's shared scan runs once under `--dist loadgroup`.
+pytestmark = [pytest.mark.reference, pytest.mark.xdist_group("loose-schema")]
 FIXTURE = Path(__file__).parent / "fixtures" / "loose_target.py"
 SETUP = {
     "schema_version": "1",
