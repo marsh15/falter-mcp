@@ -1,8 +1,11 @@
 name: CI
 
+# A branch is tested by its pull request. Running on every push as well tested each commit twice.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
