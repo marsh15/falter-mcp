@@ -1,0 +1,49 @@
+[
+  {
+    "task": "Search Markdown and Python release docs for publish_pypi with grep.",
+    "before": "grep -rn publish_pypi --include=*.md --include=*.py .",
+    "after": "grep -rn publish_pypi '--include=*.md' '--include=*.py' .",
+    "failure": "no matches found: --include=*.md",
+    "expected": [
+      "./release.md:1:publish_pypi",
+      "./release.py:1:publish_pypi"
+    ],
+    "cwd": "scratch"
+  },
+  {
+    "task": "Search Python files for redact with grep.",
+    "before": "grep -rn redact . --include=*.py",
+    "after": "grep -rn redact '--include=*.py' .",
+    "failure": "no matches found: --include=*.py",
+    "expected": [
+      "./release.py:2:redact"
+    ],
+    "cwd": "scratch"
+  },
+  {
+    "task": "Print the first line of falter.report._FILTERS from the checkout.",
+    "before": "python3 -c \"import sys; sys.path.insert(0,'src'); from falter.report import _FILTERS; print(_FILTERS.splitlines()[0])\"",
+    "after": ".venv/bin/python -c \"from falter.report import _FILTERS; print(_FILTERS.splitlines()[0])\"",
+    "failure": "No module named 'jinja2'",
+    "cwd": "project",
+    "contains": "#show-fail"
+  },
+  {
+    "task": "Print falter's installed version with a 10 second deadline on stock macOS.",
+    "cwd": "project",
+    "before": "timeout 10 .venv/bin/falter --version",
+    "after": ".venv/bin/python -c \"import subprocess; subprocess.run(['.venv/bin/falter','--version'], check=True, timeout=10)\"",
+    "failure": "command not found: timeout",
+    "contains": "0.1."
+  },
+  {
+    "task": "Locate the Docker sandbox test module in this checkout.",
+    "cwd": "project",
+    "before": "ls tests/test_container*.py",
+    "after": "git ls-files 'tests/*docker*.py'",
+    "failure": "no matches found: tests/test_container*.py",
+    "expected": [
+      "tests/test_sandbox_docker.py"
+    ]
+  }
+]
