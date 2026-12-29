@@ -254,7 +254,6 @@ def test_a_refused_hint_is_not_forgotten_when_the_next_attempt_is_too_large(monk
         {"type": "object", "default": {"url": "http://example.com/"}},
         {"type": "object", "properties": {"id": TEXT}, "required": ["id"]},
         {"type": "object", "properties": {"url": TEXT, "id": {"pattern": "x"}}, "required": ["id"]},
-        {"type": "object", "properties": {"url": TEXT}, "required": [[]]},
         {"type": "string", "default": "url"},
         {},
         None,
@@ -266,11 +265,18 @@ def test_the_canary_network_is_started_exactly_for_tools_that_get_url_probes(sch
 
     monkeypatch.setattr(auto, "_checked", proven)
     target, listed = make_target(), {"name": "t", "inputSchema": schema}
-    try:
-        records, _ = asyncio.run(auto._plan(listed, target, {}, {}, 0, None, "token"))
-    except TypeError:
-        records = []
+    records, _ = asyncio.run(auto._plan(listed, target, {}, {}, 0, None, "token"))
     assert auto._takes_url(listed, {}, target.budgets) == any(record.token for record in records)
+
+
+def test_malformed_required_entries_are_reported_without_starting_a_canary():
+    schema = {"type": "object", "properties": {"url": TEXT}, "required": [[]]}
+    target, listed = make_target(), {"name": "t", "inputSchema": schema}
+    assert not auto._takes_url(listed, {}, target.budgets)
+    setup = auto.ScanSetup(schema_version="1")
+    trace, calls, *_ = asyncio.run(auto._probe_tool(target, listed, setup, {}, 0))
+    assert "malformed" in trace.note
+    assert not trace.probes and calls == 0
 
 
 def test_a_schema_over_its_byte_budget_does_not_start_the_canary_network():

@@ -5,7 +5,6 @@ import hashlib
 import json
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -249,7 +248,6 @@ def test_native_flags_and_a_recipe_cannot_be_mixed(tmp_path):
         )
         assert outcome.exit_code == 2
     assert runner.invoke(app, ["auto", "--output", str(tmp_path / "y")]).exit_code == 2
-    assert sys.version_info >= (3, 12)
 
 
 KINDS = {"ssrf-loopback", "ssrf-private", "ssrf-metadata", "ssrf-dns-private", "ssrf-redirect"}

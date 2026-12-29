@@ -79,12 +79,16 @@ jobs:
           test -s "${{ steps.falter-action.outputs.badge }}"
           test -s "${{ steps.falter-action.outputs.sarif }}"
 
-  # End-to-end runs against the SDK reference server start it many times, so they run in
-  # parallel with the quick suite and get their own time limit.
+  # Keep Docker serial on its own Linux host. macOS runners have no Docker daemon.
   reference:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        partition: [auto-1, auto-2, auto-3, other]
+        include:
+          - os: ubuntu-latest
+            partition: docker
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -94,4 +98,4 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install uv==0.12.19
       - run: uv sync --locked --group dev
-      - run: uv run --locked pytest -m reference
+      - run: uv run --locked python .github/reference.py "${{ matrix.partition }}" --durations=10
