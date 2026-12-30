@@ -125,6 +125,7 @@ def clean(image, tmp_path_factory):
     return scan(image, tmp_path_factory.mktemp("clean"))
 
 
+@pytest.mark.xdist_group("clean")
 def test_the_clean_server_has_no_findings_in_the_sandbox_and_leaves_no_containers(clean):
     result, sandbox, _ = clean
     assert result["exit_code"] == 0 and result["findings"] == []
@@ -134,6 +135,7 @@ def test_the_clean_server_has_no_findings_in_the_sandbox_and_leaves_no_container
     assert leftovers(sandbox) == ""
 
 
+@pytest.mark.xdist_group("clean")
 def test_the_result_says_honestly_that_it_ran_in_a_container(clean):
     controls = clean[0]["controls"]
     assert controls["execution"] == "sandboxed_container" and controls["sandbox"] is True
@@ -266,6 +268,7 @@ def fetching(image, tmp_path_factory):
     return scan(image, tmp_path_factory.mktemp("fetching"), fetch=True)
 
 
+@pytest.mark.xdist_group("fetching")
 def test_a_guarded_fetch_tool_passes_and_the_canary_container_is_removed(fetching):
     result, sandbox, _ = fetching
     assert ssrf(result)["outcome"] == "pass"
