@@ -138,30 +138,24 @@ async def reevaluate(bundle: Path) -> dict[str, Any]:
     skipped = len(stored["checks"]) - len(kept)
     again = [item.model_dump(mode="json") for item in recomputed]
     again_unconfirmed = [item.model_dump(mode="json") for item in unconfirmed]
-    differing = [
-        {"check_id": (old or new)["check_id"], "stored": old, "recomputed": new}
-        for old, new in [
-            *_pair(kept, again),
-            *_pair(stored.get("unconfirmed", []), again_unconfirmed),
-        ]
-        if old != new
-    ]
+    differing_checks = _differing(kept, again)
+    differing = differing_checks + _differing(stored.get("unconfirmed", []), again_unconfirmed)
+
     # Redaction can change whether a value satisfies its schema. A verdict that rests on content
     # the bundle no longer holds cannot be judged again: neither identical nor different. The same
     # goes for values that were shortened to fit, which nothing in the verdict itself shows.
-    undecided = [
-        item
-        for item in differing
-        if "shortened_over_bytes" in trace
-        or (
+    def is_undecided(item: dict[str, Any]) -> bool:
+        return "shortened_over_bytes" in trace or bool(
             (target.env or target.headers)
             and item["stored"]
             and REDACTED in json.dumps(item["stored"])
         )
-    ]
-    differing = [item for item in differing if item not in undecided]
+
+    undecided = [item for item in differing if is_undecided(item)]
+    differing = [item for item in differing if not is_undecided(item)]
     return {
-        "checks": len(kept) - sum(1 for item in undecided if item["stored"] in kept),
+        "checks": len(kept)
+        - sum(1 for item in differing_checks if item["stored"] and is_undecided(item)),
         "not_reevaluated": skipped,
         "differences": differing,
         "undecided": [item["check_id"] for item in undecided],
@@ -187,6 +181,14 @@ def _tool_trace(item: dict[str, Any]) -> ToolTrace:
         canary_error=item.get("canary_error"),
         probes=[ProbeRecord(**probe) for probe in item["probes"]],
     )
+
+
+def _differing(stored: list[dict[str, Any]], again: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {"check_id": (old or new)["check_id"], "stored": old, "recomputed": new}
+        for old, new in _pair(stored, again)
+        if old != new
+    ]
 
 
 def _pair(left: list[dict[str, Any]], right: list[dict[str, Any]]) -> list[tuple[Any, Any]]:

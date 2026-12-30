@@ -71,6 +71,9 @@ def _cut(value: Any, room: int, depth: int) -> tuple[Any, int]:
             if used >= room:
                 break
             part, size = _cut(item, room - used, depth + 1)
+            if items and isinstance(part, dict) and len(part) < len(item):
+                # Half a record is worse than none: what reads it expects all of its fields.
+                break
             items.append(part)
             used += size + 2
         return items, used

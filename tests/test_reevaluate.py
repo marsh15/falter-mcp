@@ -92,6 +92,12 @@ def test_a_shortened_run_never_reports_fewer_than_no_checks(tmp_path):
     rewrite(bundle, "result.json", {**stored["result.json"], "checks": []})
     rewrite(bundle, "trace.json", {**stored["trace.json"], "shortened_over_bytes": 1024})
     assert "Re-evaluated 0 checks" in reevaluate(bundle).output
+    # The same verdict can be stored as a check and as one that was not confirmed.
+    check = {**stored["result.json"]["checks"][0], "message": "changed"}
+    rewrite(
+        bundle, "result.json", {**stored["result.json"], "checks": [check], "unconfirmed": [check]}
+    )
+    assert "Re-evaluated 0 checks" in reevaluate(bundle).output
 
 
 @pytest.mark.parametrize(("kind", "mode", "revision", "profile"), RUNS)

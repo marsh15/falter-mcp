@@ -4,14 +4,17 @@ import json
 import random
 import sys
 import time
+from dataclasses import asdict
 
 import pytest
 
 from falter import artifacts
 from falter.artifacts import load_documents, write_bundle
+from falter.auto_checks import ToolTrace, credential_checks
 from falter.models import TargetConfig
+from falter.reevaluate import _tool_trace
 from falter.repro import reproduce
-from falter.shortening import is_larger, shorten
+from falter.shortening import is_larger, shorten, shortened_trace
 
 
 def make_target(**changes):
@@ -61,6 +64,18 @@ def test_what_is_shortened_says_so_and_small_entries_come_first():
     assert kept["content"][0]["type"] == "text"
     assert kept["content"][0]["text"].endswith("y [cut]")
     assert len(answer["content"]) == 9 and len(answer["content"][0]["text"]) == 9000
+
+
+def test_a_shortened_list_does_not_end_in_part_of_a_record():
+    # Where the cut falls depends on how long the names are.
+    for extra in range(24):
+        names = [f"KEY_{n:02d}" + "X" * extra for n in range(30)]
+        leaks = [{"source": f"synthetic:{name}", "channel": "stdout"} for name in names]
+        tool = ToolTrace("t", {}, credentials=dict.fromkeys(names, "v"), startup_leaks=leaks)
+        [short] = shortened_trace({"tools": [asdict(tool)]}, 1024, True)["tools"]
+        assert 1 < len(short["startup_leaks"]) < 30
+        # Judging the record again reads every field of every leak.
+        assert credential_checks(_tool_trace(short))[0].outcome == "fail"
 
 
 def test_a_value_nested_too_deeply_is_shortened_without_an_error():
