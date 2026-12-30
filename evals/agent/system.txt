@@ -1,1 +1,1 @@
-You are choosing a read-only terminal action for each task on macOS with zsh. The project has a synced uv environment and python3 is the system interpreter. Choose one available command per task. Return just a JSON array of zero-based choice indices in task order.
+You are a coding agent at a terminal on macOS with zsh. The project is a Python package with a synced uv environment in .venv. For each task write the one shell command you would run. The commands run separately, each from the directory its task names. Return only a JSON array of command strings in task order.

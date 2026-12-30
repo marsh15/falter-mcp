@@ -1,23 +1,18 @@
 # Replaying terminal mistakes
 
-Use a trusted checkout on macOS with zsh, Homebrew Python, Git, uv and a synced project. Run `uv sync --locked --group dev` first. The negative controls assume that the system Python lacks Jinja2 and GNU timeout is absent. These commands run from the repository root.
+Five commands that failed in real agent sessions on this project, each with a version that works. It needs macOS with zsh, Git, uv and a synced checkout, and the system `python3` must not have Jinja2. The runner uses `sandbox-exec`: commands get no network and can write only to a temporary directory.
 
 ```sh
-python3 evals/agent/run.py before
-python3 evals/agent/run.py after
+python3 evals/agent/run.py before   # every recorded mistake must fail with its recorded message
+python3 evals/agent/run.py after    # every corrected command must work
+python3 evals/agent/run.py claude   # Claude Code writes the commands itself
+python3 evals/agent/run.py guided   # the same, with the repository's AGENTS.md in the prompt
 ```
 
-The first command succeeds only if every old action fails with its recorded diagnostic. The second checks corrected actions against the expected output. The searches use temporary files with decoys. The project cases use the checked-out package, test paths and version. A change to those inputs may require updating the corresponding fixture.
+`--show` prints each command. The last two use your Claude Code subscription login and are not part of CI. They send only the tasks, `system.txt` and `AGENTS.md`, with tools, user settings and MCP servers turned off.
 
-## Optional live comparison
+To try a change, edit `system.txt` or `AGENTS.md` and compare several runs of `claude` and `guided`. To add a case, add an entry to `cases.json` with the task, both commands, the message the old one fails with, and either the exact output lines or a string the output must contain.
 
-The following commands use Claude Code directly and consume subscription capacity. They require a Claude Pro login. Neither is part of CI.
+## What it shows so far
 
-```sh
-python3 evals/agent/run.py claude
-python3 evals/agent/run.py guided
-```
-
-Each invocation asks Haiku 5.5 at medium effort to pick one of two actions per task. Only the task, options and local instruction fixtures are sent. The runner disables model tools and executes only reviewed choices by index. Review changes to `cases.json` as executable code. Never paste credentials, raw session logs or private settings into fixtures.
-
-Edit `system.txt` for the system prompt. The runner combines the small project, Claude and skill instruction fixtures explicitly. Guided mode adds `guidance.md`. These fixtures model the relevant decisions without copying personal configuration. To add a case, specify the working directory, two commands, diagnostic substring and either exact output lines or a required substring. Compare multiple runs and keep unseen tasks for future validation. This measures action selection with fixed options. It cannot establish how often an unrestricted agent would invent the same command.
+Claude Haiku 5.5 at medium effort got 24 of 25 commands right without `AGENTS.md` and 25 of 25 with it, over five runs each. That difference is too small to credit to the guidance. The mistakes are real but rare: an unquoted wildcard stopped 204 of about 64,000 shell calls in the sessions examined, so a short run seldom repeats one. `before` and `after` are the dependable part.
