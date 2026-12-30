@@ -35,7 +35,9 @@ way. `tests/test_quirky_servers.py` holds one of each.
   returned as a JSON number. Matching takes linear time on hostile text.
 - Validation errors no longer quote the server's reply, which could hold most of a secret, and the
   SDK's own log no longer prints one to the terminal.
-- A run too large for its bundle leaves out raw traffic instead of failing without a bundle.
+- A run too large for its bundle leaves out raw traffic and then shortens its longest values,
+  instead of failing without a bundle. That failure hid every verdict, so a server that said enough
+  could turn exit 1 into exit 2. `replay --reevaluate` and `repro` say when they cannot go on.
 - Bundles are strict JSON: a NaN or infinity a server sent is quoted.
 - `replay --reevaluate` names the verdicts that rest on redacted content and exits 2 for them, where
   it used to call them different.
