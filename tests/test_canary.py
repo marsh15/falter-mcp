@@ -43,12 +43,22 @@ def test_a_non_global_control_is_refused(monkeypatch):
         check_addresses()
 
 
-def test_the_image_is_described_by_its_content():
+def test_the_image_is_described_by_its_content(tmp_path, monkeypatch):
     text = dockerfile()
     assert "python:3.12-slim@sha256:" in text and "iproute2" in text
     for address in (CONTROL, PRIVATE, METADATA):
         assert f"ip addr add {address}/32 dev lo" in text
-    assert image_tag() == image_tag() and image_tag().startswith("falter-canary:")
+    original = image_tag()
+    assert original.startswith("falter-canary:")
+    server = tmp_path / "canary_server.py"
+    server.write_bytes(canary_module.SERVER.read_bytes())
+    monkeypatch.setattr(canary_module, "SERVER", server)
+    assert image_tag() == original
+    server.write_text("# changed")
+    changed = image_tag()
+    assert changed != original
+    monkeypatch.setattr(canary_module, "BASE", "different-base")
+    assert image_tag() != changed
 
 
 def test_the_server_inside_the_canary_uses_only_the_standard_library():
