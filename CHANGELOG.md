@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.3 · 2026-12-30
 
 A second full audit, checked against servers that are unusual but correct or wrong in an unusual
 way. `tests/test_quirky_servers.py` holds one of each.
@@ -55,6 +55,12 @@ way. `tests/test_quirky_servers.py` holds one of each.
   more than 4096 characters that a tool listed is not used for later calls.
 - `${fixture}` resolves to the same path the server is given.
 - Errors about configuration files name the file and what is wrong with it.
+
+### Speed
+- Schema checks start from a server that has its libraries loaded, instead of a new Python each time.
+  A clean scan of the reference server takes about 13 seconds instead of 22. Each check still gets
+  its own process. That server does not import modules from the directory Falter is run in, which
+  the processes it replaces could do.
 
 ### Reference server
 - `add_record` takes a lock. Simultaneous calls could read the state file while another was writing
