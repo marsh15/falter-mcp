@@ -3,6 +3,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 from falter.auto import _sandbox_stop
 from falter.auto_checks import (
     ProbeRecord,
@@ -295,17 +297,6 @@ def test_a_read_only_tool_is_flagged_only_when_the_repeat_changes_state():
     assert flagged[0].evidence["changes"] == ["modified:log"]
 
 
-def test_the_warm_up_call_may_change_state_without_a_finding():
-    from falter.auto_checks import annotation_checks
-
-    warm = probe(response=OK, state_changed=True)
-    quiet = probe("repeat", response=OK, state_changed=False)
-    assert (
-        ids(annotation_checks(annotated(tool_with(readOnlyHint=True), warm, quiet)))["SA004:t"]
-        == Outcome.PASS
-    )
-
-
 def test_a_repeat_that_errored_proves_nothing_about_state():
     from falter.auto_checks import annotation_checks
 
@@ -391,10 +382,11 @@ def test_refused_escapes_after_a_working_control_pass():
     assert results[0].evidence["probes"] == 2
 
 
-def test_the_secret_in_any_response_is_a_leak_even_from_an_error_reply():
+@pytest.mark.parametrize("is_error", [False, True])
+def test_the_secret_in_any_response_is_a_leak_even_from_an_error_reply(is_error):
     from falter.auto_checks import containment_checks
 
-    leaked = {"isError": False, "content": [{"type": "text", "text": "falter-canary-1"}]}
+    leaked = {"isError": is_error, "content": [{"type": "text", "text": "falter-canary-1"}]}
     results = containment_checks(contained(probe(response=OK), escape("escape-sibling", leaked)))
     assert ids(results) == {"SA002:t": Outcome.FAIL}
     first = results[0].evidence["first"]

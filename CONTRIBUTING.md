@@ -16,9 +16,18 @@ uv run --locked mypy
 uv build
 ```
 
-The end-to-end runs against the reference server are slow (the full suite takes about
-15 minutes). For a quick loop use `uv run --locked pytest -m "not reference"`, and run
-everything before you submit. Useful focused suites include `compatibility`, `harness_safety`, `vertical_slice`,
+The end-to-end runs against the reference server are slow: one worker needs over 20 minutes for
+the full suite. For a quick loop use `uv run --locked pytest -m "not reference" -n 4`. Before
+you submit, run everything. This covers the same tests as plain `pytest`, using four workers except
+for the container tests, which have time limits and run one at a time:
+
+```sh
+uv run --locked pytest -m "not docker" -n 4 --dist loadgroup
+uv run --locked pytest -m docker
+```
+
+Tests that share a slow module fixture need the same `xdist_group` mark. It keeps them on one
+worker, and on one CI host when `--shard K/N` splits a run. Useful focused suites include `compatibility`, `harness_safety`, `vertical_slice`,
 `benchmark`, and `release_acceptance`. Linux and macOS CI must pass. The opt-in worker
 test requires a separately approved disposable Linux worker; a local skip is not
 evidence that worker controls passed. Do not enable paid execution or install and run

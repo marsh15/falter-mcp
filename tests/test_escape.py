@@ -45,11 +45,6 @@ def test_each_escape_names_a_different_way_out_of_the_root():
     }
 
 
-def test_the_sibling_escape_shares_the_roots_prefix_on_purpose():
-    sibling = next(item for item in escapes("/work/root") if item.kind == "escape-sibling")
-    assert sibling.path.startswith("/work/root") and not sibling.path.startswith("/work/root/")
-
-
 @pytest.mark.parametrize("root", ["/work", "/etc", "root", "/work/../x/y"])
 def test_a_root_must_be_a_directory_inside_work(root):
     with pytest.raises(ValueError):

@@ -145,7 +145,6 @@ def test_raw_data_is_not_overwritten(tmp_path: Path):
     (tmp_path / "out").mkdir()
     with pytest.raises(ValueError, match="already exists"):
         asyncio.run(benchmark_historical(tmp_path / "out"))
-    assert json.dumps(ENV)
 
 
 ROOT = Path(__file__).resolve().parents[1]

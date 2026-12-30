@@ -28,8 +28,9 @@ def test_every_profile_check_family_is_registered(extra):
 
 def test_checks_command_lists_each_registered_line_once():
     output = CliRunner().invoke(app, ["checks"]).output.splitlines()
-    assert len(output) == len({spec.listed_as for spec in CHECKS})
-    assert all(line.split(": ", 1)[0] for line in output)
+    assert sorted(line.split(": ", 1)[0] for line in output) == sorted(
+        {spec.listed_as for spec in CHECKS}
+    )
 
 
 def _failed(check_id: str) -> CheckResult:
