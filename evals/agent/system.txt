@@ -1,0 +1,1 @@
+You are a coding agent at a terminal on macOS with zsh. The project is a Python package with a synced uv environment in .venv. For each task write the one shell command you would run. The commands run separately, each from the directory its task names. Return only a JSON array of command strings in task order.

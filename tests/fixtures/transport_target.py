@@ -27,6 +27,9 @@ if mode == "oversize":
 pending_calls = []
 for line in sys.stdin:
     request = json.loads(line)
+    if len(sys.argv) > 2 and sys.argv[2] == "--record-methods":
+        with open(sys.argv[3], "a") as log:
+            print(request["method"], file=log)
     if "id" not in request:
         continue
     method = request["method"]
