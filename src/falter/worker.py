@@ -3,6 +3,7 @@
 import multiprocessing
 import os
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from multiprocessing.connection import Connection
@@ -16,6 +17,9 @@ STARTUP_SECONDS = 15.0
 # Imported once by the server that workers are forked from. Workers also import the program's
 # main script, which for the CLI is `falter.cli`.
 PRELOAD = ("falter.schema", "falter.generation", "falter.cli")
+
+# Checks run in threads, and starting the server changes an environment variable for a moment.
+_starting = threading.Lock()
 
 
 def ready(connection: Connection) -> None:
@@ -37,17 +41,18 @@ def _context() -> BaseContext:
     context.set_forkserver_preload(list(PRELOAD))
     # The server is started with `python -c`, which would import from the working directory,
     # and that may be the repository of the server under test.
-    previous = os.environ.get("PYTHONSAFEPATH")
-    os.environ["PYTHONSAFEPATH"] = "1"
-    try:
-        forkserver.ensure_running()
-    except OSError:  # For example a temporary directory too long for a Unix socket.
-        return multiprocessing.get_context("spawn")
-    finally:
-        if previous is None:
-            del os.environ["PYTHONSAFEPATH"]
-        else:
-            os.environ["PYTHONSAFEPATH"] = previous
+    with _starting:
+        previous = os.environ.get("PYTHONSAFEPATH")
+        os.environ["PYTHONSAFEPATH"] = "1"
+        try:
+            forkserver.ensure_running()
+        except OSError:  # For example a temporary directory too long for a Unix socket.
+            return multiprocessing.get_context("spawn")
+        finally:
+            if previous is None:
+                del os.environ["PYTHONSAFEPATH"]
+            else:
+                os.environ["PYTHONSAFEPATH"] = previous
     return context
 
 

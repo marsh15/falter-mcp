@@ -1,6 +1,8 @@
 import os
 import subprocess
 import sys
+import threading
+import time
 from multiprocessing import forkserver, get_all_start_methods
 
 import pytest
@@ -78,6 +80,21 @@ def test_the_safe_path_setting_is_only_for_the_worker_server(monkeypatch, previo
     worker._context()
 
     assert seen == ["1"] and os.environ.get("PYTHONSAFEPATH") == previous
+
+
+def test_checks_starting_together_leave_the_safe_path_setting_as_it_was(monkeypatch):
+    # A check that ran out of time still runs in its thread while the next one starts.
+    monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    monkeypatch.setattr(forkserver, "ensure_running", lambda: time.sleep(0.1))
+    first, second = (threading.Thread(target=worker._context) for _ in range(2))
+
+    first.start()
+    time.sleep(0.05)
+    second.start()
+    first.join()
+    second.join()
+
+    assert "PYTHONSAFEPATH" not in os.environ
 
 
 def test_each_worker_starts_its_own_interpreter_when_the_server_cannot_run(monkeypatch):
