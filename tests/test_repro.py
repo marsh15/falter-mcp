@@ -9,7 +9,8 @@ from falter.artifacts import digest
 from falter.cli import app
 from falter.repro import find_finding
 
-pytestmark = pytest.mark.reference
+# One worker, so the module's shared scan runs once under `--dist loadgroup`.
+pytestmark = [pytest.mark.reference, pytest.mark.xdist_group("repro")]
 ROOT = Path(__file__).resolve().parents[1]
 SETUP = {
     "schema_version": "1",

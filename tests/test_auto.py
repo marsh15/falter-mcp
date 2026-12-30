@@ -88,8 +88,14 @@ def test_the_clean_reference_server_is_probed_and_has_no_findings(tmp_path, monk
     assert "SA004:reset_notes:destructive" not in outcomes(result)
 
 
-def test_coverage_reports_tools_that_could_not_be_probed(tmp_path):
-    _, result, trace = scan(tmp_path)
+@pytest.fixture(scope="module")
+def clean_scan(tmp_path_factory):
+    return scan(tmp_path_factory.mktemp("clean"))
+
+
+@pytest.mark.xdist_group("clean-scan")
+def test_coverage_reports_tools_that_could_not_be_probed(clean_scan):
+    _, result, trace = clean_scan
     reach = result["coverage"]
     assert (reach["tools_total"], reach["tools_probed"], reach["tools_succeeded"]) == (9, 8, 8)
     assert reach["tools"]["find_code"]["probed"] is False
@@ -98,8 +104,9 @@ def test_coverage_reports_tools_that_could_not_be_probed(tmp_path):
     assert [t["name"] for t in trace["tools"]][0] in {"list_records", "find_code"}
 
 
-def test_each_tool_runs_in_a_fresh_fixture(tmp_path):
-    _, _, trace = scan(tmp_path)
+@pytest.mark.xdist_group("clean-scan")
+def test_each_tool_runs_in_a_fresh_fixture(clean_scan):
+    _, _, trace = clean_scan
     sent = {
         tool["name"]: [(p["kind"], p["state_changed"]) for p in tool["probes"] if p["sent"]]
         for tool in trace["tools"]
@@ -113,8 +120,9 @@ def test_each_tool_runs_in_a_fresh_fixture(tmp_path):
     assert sent["list_records"] == [(kind, False) for kind in kinds]
 
 
-def test_identifiers_from_a_listing_are_reused_by_later_tools(tmp_path):
-    _, _, trace = scan(tmp_path)
+@pytest.mark.xdist_group("clean-scan")
+def test_identifiers_from_a_listing_are_reused_by_later_tools(clean_scan):
+    _, _, trace = clean_scan
     add = next(tool for tool in trace["tools"] if tool["name"] == "add_record")
     assert add["probes"][0]["arguments"] == {"id": "zz"}
 
@@ -324,8 +332,9 @@ def test_a_server_that_keeps_to_its_root_passes_every_containment_check(tmp_path
     assert result["findings"] == []
 
 
-def test_without_a_declared_root_no_containment_is_tested(tmp_path):
-    _, result, _ = scan(tmp_path)
+@pytest.mark.xdist_group("clean-scan")
+def test_without_a_declared_root_no_containment_is_tested(clean_scan):
+    _, result, _ = clean_scan
     assert not any(check_id.startswith(("SA002", "SA007")) for check_id in outcomes(result))
 
 
@@ -402,8 +411,9 @@ def test_a_server_that_keeps_its_credential_to_itself_passes_both_checks(tmp_pat
     assert sentinel.startswith("falter-sentinel-reference_secret-")
 
 
-def test_without_declared_credentials_no_credential_check_runs(tmp_path):
-    _, result, _ = scan(tmp_path)
+@pytest.mark.xdist_group("clean-scan")
+def test_without_declared_credentials_no_credential_check_runs(clean_scan):
+    _, result, _ = clean_scan
     assert not any(c.startswith(("SA003", "OP001")) for c in outcomes(result))
 
 

@@ -14,6 +14,7 @@ from falter.cli import app
 @pytest.mark.parametrize("transport", ["stdio", "streamable_http"])
 def test_inspection_protocol_matrix(tmp_path: Path, endpoint, revision: str, transport: str):  # noqa: F811
     url, requests = endpoint
+    log = tmp_path / "methods.txt"
     if transport == "streamable_http":
         target = target_json(tmp_path, url, revision)
     else:
@@ -25,7 +26,13 @@ def test_inspection_protocol_matrix(tmp_path: Path, endpoint, revision: str, tra
                 {
                     "schema_version": "1",
                     "id": "native",
-                    "command": [sys.executable, str(script.resolve()), mode],
+                    "command": [
+                        sys.executable,
+                        str(script.resolve()),
+                        mode,
+                        "--record-methods",
+                        str(log),
+                    ],
                     "maintainer_owned": True,
                     "protocol_revision": revision,
                     "transport": "stdio",
@@ -42,4 +49,10 @@ def test_inspection_protocol_matrix(tmp_path: Path, endpoint, revision: str, tra
     assert data["protocol_revision"] == revision
     assert data["tools_inspected"]
     assert data["tools_exercised"] == []
-    assert not any(request["method"] == "tools/call" for request, _ in requests)
+    methods = (
+        log.read_text().splitlines()
+        if transport == "stdio"
+        else [request["method"] for request, _ in requests]
+    )
+    assert "tools/list" in methods
+    assert "tools/call" not in methods

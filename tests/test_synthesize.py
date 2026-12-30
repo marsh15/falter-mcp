@@ -1,3 +1,7 @@
+from datetime import date, datetime
+from urllib.parse import urlsplit
+from uuid import UUID
+
 import pytest
 from jsonschema import Draft202012Validator
 
@@ -71,8 +75,16 @@ def test_constants_defaults_and_enums_win():
 
 
 def test_common_formats_get_matching_values():
-    for name in ("uri", "email", "date", "date-time", "uuid"):
-        valid({"type": "string", "format": name})
+    def example(name):
+        return valid({"type": "string", "format": name})
+
+    uri = urlsplit(example("uri"))
+    assert uri.scheme and uri.hostname
+    local, separator, domain = example("email").partition("@")
+    assert local and separator and domain and "@" not in domain
+    date.fromisoformat(example("date"))
+    assert datetime.fromisoformat(example("date-time")).tzinfo is not None
+    UUID(example("uuid"))
     assert valid({"type": "string", "minLength": 4}) == "aaaa"
 
 
