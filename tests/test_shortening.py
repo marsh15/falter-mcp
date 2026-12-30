@@ -83,7 +83,7 @@ def test_measuring_a_value_that_repeats_a_large_one_takes_no_time():
     assert time.process_time() - started < 1
 
 
-def big_run(size, arguments=None):
+def big_run(size, arguments=None, **definition):
     """What an automatic scan of one tool that accepted invalid input records."""
     reply = {"content": [{"type": "text", "text": "y" * size}], "isError": False}
     probe = {
@@ -119,7 +119,7 @@ def big_run(size, arguments=None):
         ],
         "evidence": [{"stderr": "e" * size, "messages": ["m" * size], "responses": []}],
     }
-    tool = {"name": "t", "tool": {"name": "t"}, "note": None, "probes": [probe]}
+    tool = {"name": "t", "tool": {"name": "t", **definition}, "note": None, "probes": [probe]}
     trace = {"schema_version": "1", "tier": "auto", "canary": None, "cases": []}
     return result, {**trace, "tools": [tool], "reruns": {"t": [tool, tool]}}
 
@@ -136,20 +136,45 @@ def test_a_run_too_large_even_without_raw_traffic_keeps_its_verdicts(tmp_path, m
     assert returned["shortened_over_bytes"] == stored["trace.json"]["shortened_over_bytes"] == 4096
     # The calls were small, so they are whole and the finding can still be run again.
     assert returned["findings"][0]["reproduction"] == "falter repro"
-    assert "arguments_shortened" not in stored["trace.json"]["tools"][0]
+    assert "not_repeatable" not in stored["trace.json"]["tools"][0]
     # Nothing the caller holds was changed.
     assert (result, trace) == big_run(50_000)
 
 
-def test_a_finding_whose_calls_were_shortened_is_not_run_again(tmp_path, monkeypatch):
+def many_fields(count):
+    fields = {f"field_{n}": {"type": "string"} for n in range(count)}
+    return {"type": "object", "properties": {**fields, "total": {"type": "integer"}}}
+
+
+@pytest.mark.parametrize(
+    ("arguments", "definition"),
+    [
+        ({"a": "z" * 50_000}, {}),
+        # Judged by what is left of its schema, a server that is still wrong would look fixed.
+        (None, {"outputSchema": many_fields(1500)}),
+    ],
+)
+def test_a_finding_that_cannot_be_repeated_as_it_was_is_not_run_again(
+    tmp_path, monkeypatch, arguments, definition
+):
     monkeypatch.setattr(artifacts, "MAX_BUNDLE_BYTES", 60_000)
-    result, trace = big_run(10, {"a": "z" * 50_000})
+    result, trace = big_run(10, arguments, **definition)
     returned = write_bundle(tmp_path / "bundle", make_target(), None, result, {}, trace)
     assert returned["findings"][0]["reproduction"] is None
     with pytest.raises(ValueError, match="too large to store whole"):
         import asyncio
 
         asyncio.run(reproduce(tmp_path / "bundle", "f" * 16))
+
+
+def test_replies_are_shortened_before_the_definition_a_finding_is_judged_by(tmp_path, monkeypatch):
+    monkeypatch.setattr(artifacts, "MAX_BUNDLE_BYTES", 120_000)
+    result, trace = big_run(50_000, outputSchema=many_fields(300))
+    returned = write_bundle(tmp_path / "bundle", make_target(), None, result, {}, trace)
+    [tool] = load_documents(tmp_path / "bundle")["trace.json"]["tools"]
+    assert returned["shortened_over_bytes"] < len(json.dumps(tool["tool"]))
+    assert tool["tool"] == trace["tools"][0]["tool"] and "not_repeatable" not in tool
+    assert returned["findings"][0]["reproduction"] == "falter repro"
 
 
 def test_a_run_that_fits_is_stored_as_it_is(tmp_path):

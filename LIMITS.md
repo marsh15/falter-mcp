@@ -8,7 +8,7 @@ These limits apply to Falter 0.1.x. Use Python 3.12 or 3.13 on Linux or macOS.
   first and `raw_omitted` counts the messages. If that is not enough, the longest recorded values
   are shortened until it fits, and `shortened_over_bytes` says above which size. Every verdict is
   kept, but `replay --reevaluate` cannot confirm one that rests on a shortened value, and a finding
-  whose calls were shortened cannot be run again with `repro`. A server that lists a great many
+  whose calls or tool definition were shortened cannot be run again with `repro`. A server that lists a great many
   tools or gives them enormous names can still exceed the limit: the run then exits 2 without a
   bundle.
 - Under load, a deadline can expire before a required check finishes. Review the

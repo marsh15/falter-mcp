@@ -280,8 +280,8 @@ def _payloads(documents: dict[str, Any], *, compact: bool = False) -> dict[str, 
 
 
 def _mark_unrepeatable(result: dict[str, Any], trace: dict[str, Any]) -> None:
-    """Offer no command to run a finding again when its calls are no longer whole."""
-    changed = {item["name"] for item in trace.get("tools", []) if item.get("arguments_shortened")}
+    """Offer no command to run a finding again when what that needs is no longer whole."""
+    changed = {item["name"] for item in trace.get("tools", []) if item.get("not_repeatable")}
     for finding in result.get("findings", []):
         if finding.get("tool") in changed:
             finding["reproduction"] = None
@@ -320,15 +320,15 @@ def write_bundle(
         documents["result.json"] = result
         payloads = _payloads(documents, compact=True)
     # Next go the ends of the longest values. A run that ended without a bundle would hide what it
-    # found, and a server decides how much it says. The calls are needed to run a finding again,
-    # so at each size they are shortened last.
+    # found, and a server decides how much it says. What is needed to run a finding again is
+    # shortened last at each size.
     whole = documents
-    for limit, arguments in [(limit, last) for limit in STEPS for last in (False, True)]:
+    for limit, repeated in [(limit, last) for limit in STEPS for last in (False, True)]:
         if payloads is not None:
             break
         documents = {**whole, "result.json": shortened_result(whole["result.json"], limit)}
         if "trace.json" in whole:
-            documents["trace.json"] = shortened_trace(whole["trace.json"], limit, arguments)
+            documents["trace.json"] = shortened_trace(whole["trace.json"], limit, repeated)
             _mark_unrepeatable(documents["result.json"], documents["trace.json"])
         result = documents["result.json"]
         payloads = _payloads(documents, compact=True)

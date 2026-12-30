@@ -85,6 +85,15 @@ def test_a_shortened_run_is_never_called_different(tmp_path, kind, mode, revisio
     assert "rests on redacted or shortened content" in outcome.output
 
 
+def test_a_shortened_run_never_reports_fewer_than_no_checks(tmp_path):
+    bundle = make_bundle(tmp_path, *RUNS[0])
+    stored = load_documents(bundle)
+    # Judging a shortened trace can give checks the run did not have.
+    rewrite(bundle, "result.json", {**stored["result.json"], "checks": []})
+    rewrite(bundle, "trace.json", {**stored["trace.json"], "shortened_over_bytes": 1024})
+    assert "Re-evaluated 0 checks" in reevaluate(bundle).output
+
+
 @pytest.mark.parametrize(("kind", "mode", "revision", "profile"), RUNS)
 def test_stored_verdicts_are_reproduced_without_starting_a_target(
     tmp_path, kind, mode, revision, profile

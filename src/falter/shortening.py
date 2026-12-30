@@ -14,6 +14,8 @@ MAX_DEPTH = 64
 # However many entries an object has, each may take this much while there is room.
 _MIN_SHARE = 64
 _MARK = CUT.strip()
+# What `repro` takes from a stored tool besides its calls, to make them and to judge the replies.
+_REPEATED = ("tool", "fs_root", "canary", "credentials")
 
 
 def is_larger(value: Any, limit: int) -> bool:
@@ -116,10 +118,11 @@ def shortened_result(result: dict[str, Any], limit: int) -> dict[str, Any]:
     return short
 
 
-def shortened_trace(trace: dict[str, Any], limit: int, arguments: bool) -> dict[str, Any]:
-    """A trace whose observations are shortened, and the calls too if `arguments` is set.
+def shortened_trace(trace: dict[str, Any], limit: int, repeated: bool) -> dict[str, Any]:
+    """A trace whose observations are shortened, and if `repeated` is set also what `repro` needs.
 
-    A tool whose calls were shortened says so: they are no longer the calls that were made.
+    A tool that lost some of that says so. Its calls are then not the calls that were made, or its
+    replies would be judged by part of its schema, and a server that is still wrong looks fixed.
     """
 
     def case(item: dict[str, Any]) -> dict[str, Any]:
@@ -133,17 +136,15 @@ def shortened_trace(trace: dict[str, Any], limit: int, arguments: bool) -> dict[
         }
 
     def tool(item: dict[str, Any]) -> dict[str, Any]:
-        whole = () if arguments else ("arguments",)
-        probes = [_row(probe, limit, *whole) for probe in item["probes"]]
-        changed = any(
-            new["arguments"] is not old["arguments"]
-            for new, old in zip(probes, item["probes"], strict=True)
-        )
-        return {
-            **_row(item, limit, "name", "probes"),
-            "probes": probes,
-            **({"arguments_shortened": True} if changed else {}),
-        }
+        kept_tool, kept_probe = ((), ()) if repeated else (_REPEATED, ("arguments",))
+        new = _row(item, limit, "name", "probes", *kept_tool)
+        new["probes"] = [_row(probe, limit, *kept_probe) for probe in item["probes"]]
+        if any(new[key] is not item[key] for key in _REPEATED if key in item) or any(
+            after["arguments"] is not before["arguments"]
+            for after, before in zip(new["probes"], item["probes"], strict=True)
+        ):
+            new["not_repeatable"] = True
+        return new
 
     short = {**trace, "shortened_over_bytes": limit}
     if "cases" in trace:

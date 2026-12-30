@@ -161,7 +161,7 @@ async def reevaluate(bundle: Path) -> dict[str, Any]:
     ]
     differing = [item for item in differing if item not in undecided]
     return {
-        "checks": len(kept) - len(undecided),
+        "checks": len(kept) - sum(1 for item in undecided if item["stored"] in kept),
         "not_reevaluated": skipped,
         "differences": differing,
         "undecided": [item["check_id"] for item in undecided],
